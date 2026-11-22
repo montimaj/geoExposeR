@@ -59,11 +59,11 @@ If you use geoExposeR in your research, please cite the software release:
 }
 ```
 
-And the accompanying paper (in preparation for SoftwareX):
+And the accompanying paper (in review at SoftwareX):
 
 > Majumdar, S., Bartell, S. M., Lombard, M. A., Smith, R. G., and Gribble, M. O., 2026,
 > geoExposeR: An R package for modeling health effects of environmental exposures, 
-> SoftwareX (in preparation).
+> SoftwareX (in review).
 
 **BibTeX:**
 ```bibtex
@@ -72,7 +72,7 @@ And the accompanying paper (in preparation for SoftwareX):
   author={Majumdar, Sayantan and Bartell, Scott M and Lombard, Melissa A and Smith, Ryan G and Gribble, Matthew O},
   journal={SoftwareX},
   year={2026},
-  note={In preparation},
+  note={In review},
   url={https://code.usgs.gov/envirohealth/geoExposeR}
 }
 ```
