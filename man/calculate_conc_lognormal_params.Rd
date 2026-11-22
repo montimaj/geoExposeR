@@ -30,4 +30,10 @@ Modified concentration data frame with lognormal parameters
 Automatically calculates lognormal parameters (meanlog, sdlog) from raw
 concentration values if the lognormal columns don't exist.
 }
+\details{
+The meanlog is \code{log(concentration + 0.1)}, so a measured concentration of
+0 gives \code{log(0.1)}. Missing and negative concentrations give an \code{NA}
+meanlog, and \code{\link[=create_weighted_prob_matrix]{create_weighted_prob_matrix()}} then gives those rows the
+modeled probabilities alone. Negative values also raise a warning.
+}
 \keyword{internal}

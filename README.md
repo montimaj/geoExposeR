@@ -2,7 +2,7 @@
 An R package for modeling health effects of environmental exposures, with a primary focus on groundwater contaminants, based on epidemiological studies and existing concentration models.
 
 <!-- Package Info -->
-[![Version](https://img.shields.io/badge/version-1.1.0-blue.svg)](https://code.usgs.gov/envirohealth/geoExposeR)
+[![Version](https://img.shields.io/badge/version-1.1.1-blue.svg)](https://code.usgs.gov/envirohealth/geoExposeR)
 [![R](https://img.shields.io/badge/R-%E2%89%A5%204.4.0-blue.svg)](https://www.r-project.org/)
 [![License](https://img.shields.io/badge/License-CC0%201.0-blue.svg)](https://creativecommons.org/publicdomain/zero/1.0/)
 
@@ -184,7 +184,7 @@ If you do not have Pandoc, you can download and install it from the official web
 if (!require("pak")) install.packages("pak")
 
 # Install geoExposeR from USGS GitLab (specific tag or branch)
-pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.0")  # Replace with desired tag or branch (e.g. @main)
+pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.1")  # Replace with desired tag or branch (e.g. @main)
 
 # Load the package
 library(geoExposeR)
@@ -196,7 +196,7 @@ library(geoExposeR)
 # install.packages("remotes")
 remotes::install_git(
   "https://code.usgs.gov/envirohealth/geoExposeR.git",
-  ref = "1.1.0",  # Replace with desired tag or branch (e.g. "main")
+  ref = "1.1.1",  # Replace with desired tag or branch (e.g. "main")
   build_vignettes = TRUE
 )
 ```
@@ -207,7 +207,7 @@ remotes::install_git(
 install.packages(c("pak", "testthat", "covr", "DT", "htmltools"))
 
 # Install geoExposeR from USGS GitLab (specific tag or branch)
-pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@main")  # Or use a specific tag like @1.1.0
+pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@main")  # Or use a specific tag like @1.1.1
 ```
 
 **Verify installation:**
@@ -517,7 +517,7 @@ geoExposeR/
 │   └── generate_workflow_figure.R      # Draws man/figures/workflow.png
 ├── tests/
 │   ├── testthat/
-│   │   └── test-geoExposeR.R           # Test suite (608 expectations in 228 tests)
+│   │   └── test-geoExposeR.R           # Test suite (616 expectations in 231 tests)
 │   └── testthat.R                      # Test runner
 ├── vignettes/
 │   └── geoExposeR-vignette.Rmd         # Package tutorial and examples
@@ -559,7 +559,7 @@ This approach provides several advantages:
 
 The package includes comprehensive testing with 100% code coverage:
 
-- **`tests/testthat/test-geoExposeR.R`**: Main test suite with 608 expectations in 228 tests (includes helper functions)
+- **`tests/testthat/test-geoExposeR.R`**: Main test suite with 616 expectations in 231 tests (includes helper functions)
 - **`tests/testthat.R`**: Standard R package test runner
 - **`.gitlab-ci.yml`**: GitLab CI/CD pipeline with automated testing and coverage reporting
 
@@ -900,7 +900,7 @@ See the `examples/` folder for complete working examples demonstrating nitrate, 
 - ✅ **Population weighting**: Weight exposures by private vs. public well usage
 
 ### Quality & Reproducibility
-- ✅ **Extensive testing**: 100% code coverage with 608 expectations in 228 automated tests
+- ✅ **Extensive testing**: 100% code coverage with 616 expectations in 231 automated tests
 - ✅ **Reproducible results**: Seed control and comprehensive output saving
 - ✅ **CI/CD pipeline**: Automated testing and coverage analysis on Linux (GitLab CI, rocker/geospatial container)
 - ✅ **Documentation**: Complete pkgdown website with examples and vignettes
@@ -1151,7 +1151,7 @@ results <- perform_sensitivity_analysis(
 ```
 
 The package automatically calculates:
-- `meanlog = log(concentration + 0.1)` for positive concentrations; zero, negative, or missing concentrations are set to `NA`, and those units use the modeled probabilities alone
+- `meanlog = log(concentration + 0.1)` for concentrations of 0 or more, so a measured 0 gives `log(0.1)`; missing or negative concentrations are set to `NA` (negative values with a warning), and those units use the modeled probabilities alone
 - `sdlog` = `default_sdlog` (or from `conc_sd_col` if that column exists)
 
 ### Step 3: Preparing Health Outcome Data
@@ -1411,12 +1411,12 @@ $OEGEST
 -----------------------------
 [1] "Checking results for target: BWT"
 [1] "Checking results for target: OEGEST"
-✔ |        608 | Test perform_sensitivity_analysis with comprehensive coverage [14.9s]
+✔ |        616 | Test perform_sensitivity_analysis with comprehensive coverage [14.9s]
 
 ══ Results ═════════════════════════════════════════════════════════════════════
 Duration: 14.9 s
 
-[ FAIL 0 | WARN 0 | SKIP 0 | PASS 608 ]
+[ FAIL 0 | WARN 0 | SKIP 0 | PASS 616 ]
 ```
 
 ### Continuous Integration
@@ -1551,7 +1551,7 @@ Install these core dependencies manually before installing geoExposeR:
 install.packages(c("R6", "digest", "purrr", "vctrs", "glue"))
 
 # Then install geoExposeR from USGS GitLab
-pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.0")
+pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.1")
 ```
 
 **Why this happens:**
@@ -1584,7 +1584,7 @@ This issue typically occurs when:
    
    # Reinstall dependencies and package
    install.packages(c("pak", "R6", "digest", "purrr", "vctrs", "glue"))
-   pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.0")
+   pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.1")
    ```
 
 4. **Check R version compatibility:**
@@ -1603,7 +1603,7 @@ This work was supported by the National Heart, Lung, and Blood Institute (R21HL1
 
 This project is in the public domain under the CC0 1.0 Universal license - see the [LICENSE](https://code.usgs.gov/envirohealth/geoExposeR/-/blob/main/LICENSE) file for details.
 
-**Version:** 1.1.0 | **Status:** Under active development
+**Version:** 1.1.1 | **Status:** Under active development
 
 ## References
 

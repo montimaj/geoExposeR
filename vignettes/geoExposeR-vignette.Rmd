@@ -131,7 +131,7 @@ Alternatively, if your concentration data contains raw arsenic concentrations in
     * A geographic or participant identifier matching the probability data
 
 The conversion uses the formula:
-* `meanlog = log(concentration + 0.1)` for positive concentrations; zero, negative, or missing concentrations are set to `NA`, and those units use the modeled probabilities alone
+* `meanlog = log(concentration + 0.1)` for concentrations of 0 or more, so a measured 0 gives `log(0.1)`; missing or negative concentrations are set to `NA` (negative values with a warning), and those units use the modeled probabilities alone
 * `sdlog = default_sdlog` (defaults to 1.0 if not specified)
 
 ```{r, eval=FALSE}

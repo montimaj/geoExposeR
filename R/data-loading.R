@@ -218,6 +218,11 @@ load_and_process_birth_data <- function(
 #' Automatically calculates lognormal parameters (meanlog, sdlog) from raw
 #' concentration values if the lognormal columns don't exist.
 #'
+#' The meanlog is `log(concentration + 0.1)`, so a measured concentration of
+#' 0 gives `log(0.1)`. Missing and negative concentrations give an `NA`
+#' meanlog, and [create_weighted_prob_matrix()] then gives those rows the
+#' modeled probabilities alone. Negative values also raise a warning.
+#'
 #' @param datmatx_conc Concentration data frame
 #' @param conc_mean_col Column name for concentration lognormal meanlog
 #' @param conc_sd_col Column name for concentration lognormal sdlog
@@ -259,18 +264,30 @@ calculate_conc_lognormal_params <- function(
       )
     }
 
-    # Calculate meanlog from concentration: log(conc + 0.1) to avoid log(0)
+    # Calculate meanlog from concentration: log(conc + 0.1). The 0.1 offset
+    # keeps a measured 0 finite, so zero is a valid concentration. Missing and
+    # negative values get no meanlog, and create_weighted_prob_matrix() then
+    # gives those rows the modeled probabilities alone.
     conc_values <- datmatx_conc[[conc_raw_col]]
+    negative <- !is.na(conc_values) & conc_values < 0
+    usable <- !is.na(conc_values) & !negative
+    conc_meanlog <- rep(NA_real_, length(conc_values))
+    conc_meanlog[usable] <- log(conc_values[usable] + 0.1)
+
+    if (any(negative)) {
+      warning(
+        "conc_raw_col '", conc_raw_col, "' contains ", sum(negative),
+        " negative value(s). They are treated as missing, and those rows ",
+        "use the modeled probabilities alone.",
+        call. = FALSE
+      )
+    }
 
     # Use data.table::set() to avoid shallow copy warnings
     data.table::set(
       datmatx_conc,
       j = conc_mean_col,
-      value = ifelse(
-        !is.na(conc_values) & conc_values > 0,
-        log(conc_values + 0.1),
-        NA_real_
-      )
+      value = conc_meanlog
     )
 
     message(

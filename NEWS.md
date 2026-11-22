@@ -1,3 +1,18 @@
+# geoExposeR 1.1.1
+
+## Measured Zero Concentrations
+
+When lognormal parameters are calculated from raw concentrations (`conc_raw_col`), the meanlog is `log(concentration + 0.1)`, and the 0.1 offset keeps a measured 0 finite. Despite the offset, only positive concentrations were converted. A measured 0 was set to `NA`, like a missing value, so its unit silently received the modeled probabilities alone instead of a public-supply distribution concentrated in the lowest category.
+
+### Bug Fixes
+* **A measured concentration of 0 is now converted**, to `meanlog = log(0.1)`. With the default cutoffs (5, 10) and `default_sdlog = 1`, more than 99.99% of that unit's public-supply probability falls below the first cutoff. The unit's probabilities then combine the modeled and measured sources, weighted by `pwell_col`, like those of any other unit.
+* **Negative concentrations now raise a warning** that gives their number. They are still treated as missing, so their units still use the modeled probabilities alone, but no longer without notice: negative values usually mark missing-value codes or data errors.
+
+Results change only for analyses that pass `conc_raw_col` with concentrations that include zeros. Data without zeros, and data that supply `conc_mean_col` directly, give the same output as in 1.1.0.
+
+### Quality
+* Three regression tests cover a measured 0, negative values, and the combined probabilities of a unit with a measured 0 (616 expectations in 231 tests; line coverage stays at 100%).
+
 # geoExposeR 1.1.0
 
 ## Exposure Input Alignment

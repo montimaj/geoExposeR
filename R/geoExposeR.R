@@ -88,6 +88,9 @@
 #'   concentration values (in measurement units). If provided and the
 #'   meanlog/sdlog columns don't exist, lognormal parameters will be calculated
 #'   automatically as: meanlog = log(concentration + 0.1), sdlog = default_sdlog.
+#'   A concentration of 0 gives meanlog = log(0.1). Missing or negative
+#'   concentrations give no meanlog, so those units use the modeled
+#'   probabilities alone; negative values also raise a warning.
 #'   Defaults to NULL.
 #' @param default_sdlog A numeric value for the default lognormal sdlog
 #'   when the sdlog column is not provided. Defaults to 1.0, which is typical

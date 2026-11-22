@@ -5013,6 +5013,100 @@ test_that("calculate_conc_lognormal_params handles NA in concentration", {
   expect_false(is.na(result$conc_meanlog[3]))
 })
 
+test_that("calculate_conc_lognormal_params converts a measured concentration of 0", {
+  conc_data <- data.table::data.table(
+    GEOID10 = c("06001", "06002", "06003"),
+    exposure_conc = c(0, 4.2, 0),
+    PWELL_private_pct = c(20, 35, 45)
+  )
+
+  expect_no_warning(
+    result <- suppressMessages(geoExposeR:::calculate_conc_lognormal_params(
+      datmatx_conc = conc_data,
+      conc_mean_col = "conc_meanlog",
+      conc_sd_col = "conc_sdlog",
+      conc_raw_col = "exposure_conc",
+      default_sdlog = 1.0
+    ))
+  )
+
+  # A measured 0 is a concentration, not a missing value
+  expect_equal(result$conc_meanlog, log(c(0, 4.2, 0) + 0.1))
+})
+
+test_that("calculate_conc_lognormal_params warns about negative concentrations", {
+  conc_data <- data.table::data.table(
+    GEOID10 = c("06001", "06002", "06003", "06004"),
+    exposure_conc = c(-999, -0.05, NA, 3.0),
+    PWELL_private_pct = c(20, 35, 45, 10)
+  )
+
+  expect_warning(
+    result <- suppressMessages(geoExposeR:::calculate_conc_lognormal_params(
+      datmatx_conc = conc_data,
+      conc_mean_col = "conc_meanlog",
+      conc_sd_col = "conc_sdlog",
+      conc_raw_col = "exposure_conc",
+      default_sdlog = 1.0
+    )),
+    "'exposure_conc' contains 2 negative value"
+  )
+
+  # Negative values are treated as missing, like the NA
+  expect_equal(result$conc_meanlog, c(NA, NA, NA, log(3.0 + 0.1)))
+})
+
+test_that("load_and_process_exposure_data weights a measured 0 instead of using the model alone", {
+  temp_dir <- tempfile(pattern = "test_zero_conc_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+
+  model_probs <- rbind(c(0.2, 0.3, 0.5), c(0.6, 0.3, 0.1), c(0.1, 0.1, 0.8))
+  prob_file <- file.path(temp_dir, "prob_data.csv")
+  data.table::fwrite(data.frame(
+    GEOID10 = c("00001", "00002", "00003"),
+    prob_C1 = model_probs[, 1],
+    prob_C2 = model_probs[, 2],
+    prob_C3 = model_probs[, 3],
+    Wells_2010 = c(100, 200, 300)
+  ), prob_file)
+
+  conc_file <- file.path(temp_dir, "conc_data.csv")
+  data.table::fwrite(data.frame(
+    GEOID10 = c("00001", "00002", "00003"),
+    raw_conc = c(0, 7.0, NA),
+    PWELL_private_pct = c(40, 40, 40)
+  ), conc_file)
+
+  result <- suppressMessages(geoExposeR:::load_and_process_exposure_data(
+    model_prob_csv = prob_file,
+    conc_data_csv = conc_file,
+    prob_cols = c("prob_C1", "prob_C2", "prob_C3"),
+    pop_well_col = "Wells_2010",
+    conc_mean_col = "conc_meanlog",
+    conc_sd_col = "conc_sdlog",
+    conc_raw_col = "raw_conc",
+    default_sdlog = 1.0,
+    pwell_col = "PWELL_private_pct",
+    id_col = "GEOID10",
+    conc_cutoffs = c(5, 10)
+  ))
+  combined <- unname(result$rasterprob_combined)
+
+  public_probs <- function(conc) {
+    p <- plnorm(c(5, 10), meanlog = log(conc + 0.1), sdlog = 1.0)
+    c(p[1], p[2] - p[1], 1 - p[2])
+  }
+
+  # A measured 0 combines both sources (40% modeled, 60% public supply)
+  expect_equal(combined[1, ], 0.4 * model_probs[1, ] + 0.6 * public_probs(0))
+  expect_gt(combined[1, 1], 0.6)
+  # A positive measurement is weighted the same way
+  expect_equal(combined[2, ], 0.4 * model_probs[2, ] + 0.6 * public_probs(7.0))
+  # A missing measurement uses the modeled probabilities alone
+  expect_equal(combined[3, ], model_probs[3, ])
+})
+
 test_that("calculate_conc_lognormal_params errors when conc col not provided and meanlog missing", {
   conc_data <- data.table::data.table(
     GEOID10 = c("06001", "06002"),
