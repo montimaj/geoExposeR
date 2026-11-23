@@ -24,9 +24,28 @@
 #' identifying the outcome category (relative to the reference level) that each
 #' pooled estimate refers to.
 #'
+#' An imputed dataset in which the records the model uses fall in fewer than
+#' two exposure categories has no exposure contrast. It is skipped with a
+#' warning (see [drop_single_category_datasets()]), and the exposure terms are
+#' pooled over the remaining datasets.
+#'
+#' Categorical targets are converted to factors before fitting: a character
+#' target of a `"binomial"` or `"quasibinomial"` model, and any non-factor
+#' target (character, integer or logical codes) of a multinomial model, as
+#' [nnet::multinom()] already does for fixed effects. The first level in
+#' sorted order is the reference outcome. A binomial target with more than two
+#' categories among the records the model uses stops the analysis, because the
+#' model would contrast the first category with all the others combined.
+#'
+#' The exposure coefficients are found by the names the model gives the
+#' exposure factor, `as.factor(<exposure_level_col>)<category>`, so
+#' `regression_formula` must write the exposure that way.
+#'
 #' @param births A data frame containing the birth data with imputation
 #'   identifiers.
 #' @param targets A character vector of target variables (health outcomes).
+#'   Names that are not syntactic R names (e.g. `"Birth Weight"`) are quoted
+#'   in the model formula.
 #' @param cat_label A character vector of exposure categories (excluding
 #'   reference).
 #' @param exposure_level_col A character string for the exposure level column
@@ -44,8 +63,13 @@
 #'   [nnet::multinom()] for fixed effects or [mclogit::mblogit()] for
 #'   random-/mixed-effects), a [stats::family()] object, or a family-generating
 #'   function. When non-`NULL`, generalized models are fitted.
-#' @return A named list of data frames with pooled regression results for each
-#'   target.
+#' @return A named list with one element per target: a data frame of pooled
+#'   results for the exposure terms, whose `term` column holds the category
+#'   labels (`cat_label`), or `NULL` (with a warning) when no exposure
+#'   coefficient is estimated in any of the target's models, for example
+#'   because the exposure is aliased with a unit-level term such as a fixed
+#'   effect of the exposure units. Each data frame is also written, as
+#'   returned, to `<target>_pooled_results.csv` in `output_dir`.
 #'
 #' @keywords internal
 regression_analysis <- function(
@@ -69,62 +93,92 @@ regression_analysis <- function(
       paste(missing_targets, collapse = ", ")
     )
   }
-  # Multinomial (multi-level categorical) outcomes use a dedicated engine
-  # (nnet::multinom) rather than a stats family object.
+  if (!exposure_level_col %in% names(births)) {
+    stop(
+      "births data must contain the exposure column '", exposure_level_col,
+      "' (exposure_level_col)"
+    )
+  }
+  # With no record, there is nothing to fit (e.g. every health record was
+  # dropped for lack of an imputed exposure)
+  if (nrow(births) == 0) {
+    stop(
+      "births data has no records to fit. If every health record was dropped ",
+      "for lack of an imputed exposure (apply_imputation_fallback = FALSE), ",
+      "check that the health records' identifiers match those of the ",
+      "exposure data."
+    )
+  }
+  # Multinomial (multi-level categorical) outcomes use dedicated engines
+  # (nnet::multinom, mclogit::mblogit) rather than a stats family object.
   is_multinomial <- is_multinomial_spec(model_family)
   # Resolve the (optional) family once for all targets
   family_obj <- if (is_multinomial) NULL else resolve_model_family(model_family)
+  is_binomial <- !is.null(family_obj) &&
+    family_obj$family %in% c("binomial", "quasibinomial")
   # Pre-compute exposure factor terms to avoid repeated string operations
   exposure_terms <- paste0("as.factor(", exposure_level_col, ")", cat_label)
   # Exposure coefficients are contrasts with the reference (first) category.
-  # In an imputed dataset where that category was drawn for no record, the
-  # model uses a different baseline, so its coefficients are not comparable.
-  exposure_values <- births[[exposure_level_col]]
-  if (!is.null(exposure_values)) {
-    ref_level <- if (is.factor(exposure_values)) {
-      levels(exposure_values)[1]
-    } else {
-      sort(unique(stats::na.omit(as.character(exposure_values))))[1]
-    }
-    has_ref <- tapply(
-      as.character(exposure_values) == ref_level, births$.id,
-      function(x) any(x, na.rm = TRUE)
-    )
-    if (!all(has_ref)) {
-      warning(
-        "The reference exposure category '", ref_level, "' was drawn for no ",
-        "record in ", sum(!has_ref), " of ", length(has_ref), " imputed ",
-        "datasets. Their exposure coefficients are contrasts with a different ",
-        "category, so the pooled estimates mix contrasts. Choose a more ",
-        "common reference category (drop_cat_label_ref) or merge rare ",
-        "categories.",
-        call. = FALSE
-      )
-    }
-  }
+  # Each target's models are checked for it below (warn_absent_reference()).
+  # It is the first level that as.factor() gives the exposure in the model
+  # formula (numeric codes sort numerically).
+  ref_level <- levels(as.factor(births[[exposure_level_col]]))[1]
   # Initialize results list
   results <- vector("list", length(targets))
   names(results) <- targets
   # Process each target variable
   for (var in targets) {
     message("Processing target variable: ", var)
-    # For categorical models (binomial logistic or multinomial), coerce a
-    # character response (e.g. "high"/"normal" read from a text file) into a
-    # factor so that glm()/glmer()/multinom() can model it. The first factor
+    # Create formula for current target. The response is quoted, so a target
+    # name that is not a syntactic R name (e.g. "Birth Weight") still parses.
+    response <- paste0("`", var, "`")
+    full_formula <- if (is.character(regression_formula)) {
+      as.formula(paste(response, regression_formula))
+    } else {
+      update(regression_formula, paste(response, "~ ."))
+    }
+    # For categorical models, coerce the response into a factor so that
+    # glm()/glmer()/multinom()/mblogit() can model it: a character binomial
+    # response (e.g. "high"/"normal" read from a text file), and any
+    # non-factor multinomial response (integer or logical codes too, which
+    # mblogit would reject although multinom accepts them). The first factor
     # level is treated as the reference category.
-    is_binomial <- !is.null(family_obj) && family_obj$family == "binomial"
-    if ((is_binomial || is_multinomial) && is.character(births[[var]])) {
+    if ((is_binomial && is.character(births[[var]])) ||
+          (is_multinomial && !is.factor(births[[var]]))) {
       births[[var]] <- factor(births[[var]])
     }
-    # Create formula for current target
-    full_formula <- if (is.character(regression_formula)) {
-      as.formula(paste(var, regression_formula))
-    } else {
-      update(regression_formula, paste(var, "~ ."))
+    # A binomial model contrasts the first category with all the others
+    # combined, so a third category would silently join the events
+    if (is_binomial && is.factor(births[[var]])) {
+      outcome_levels <- levels(droplevels(
+        births[[var]][model_rows_used(births, full_formula)]
+      ))
+      if (length(outcome_levels) > 2) {
+        stop(
+          "For target '", var, "', the records the model uses have ",
+          length(outcome_levels), " outcome categories (",
+          paste0("'", outcome_levels, "'", collapse = ", "),
+          "), but a binomial model ",
+          "needs two: it would contrast '", outcome_levels[1], "' with all ",
+          "the others combined. Recode the target to two categories, or use ",
+          "model_family = \"multinomial\".",
+          call. = FALSE
+        )
+      }
     }
+    # Skip imputed datasets with no exposure contrast: the records the model
+    # uses fall in fewer than two exposure categories there
+    fit_data <- drop_single_category_datasets(
+      births, full_formula, exposure_level_col, var
+    )
+    # In a kept dataset whose records lack the reference category, the model
+    # uses a different baseline, so its coefficients are not comparable
+    warn_absent_reference(
+      fit_data, full_formula, exposure_level_col, ref_level, var
+    )
     # Fit models for each imputed dataset with error handling
     model_fits <- tryCatch({
-      births %>%
+      fit_data %>%
         dplyr::group_by(.data$.id) %>%
         dplyr::do(
           fitmodel = fit_single_model(
@@ -152,10 +206,32 @@ regression_analysis <- function(
     # Combine results across imputations
     combined_results <- do.call(rbind, model_results)
     if (nrow(combined_results) == 0) {
-      warning(
-        "No exposure terms found in model for ", var,
-        ". Check factor levels."
+      exposure_term <- paste0("as.factor(", exposure_level_col, ")")
+      fixed_labels <- attr(
+        stats::terms(reformulas::nobars(full_formula), allowDotAsName = TRUE),
+        "term.labels"
       )
+      if (exposure_term %in% fixed_labels) {
+        # The term is in the model (perform_sensitivity_analysis() validates
+        # this), so every one of its coefficients was dropped as aliased
+        warning(
+          "No exposure coefficient could be estimated for ", var, " in any ",
+          "imputed dataset: the ", exposure_term, " terms are aliased, i.e. ",
+          "collinear with other terms of regression_formula. All records of ",
+          "an exposure unit share one imputed exposure, so a unit-level term ",
+          "such as as.factor() of the unit identifier, or a covariate that is ",
+          "constant within units, absorbs the exposure. Remove that term; a ",
+          "random intercept for the units, such as (1 | <identifier>) with ",
+          "model_type = \"mixed\", keeps the exposure estimable."
+        )
+      } else {
+        warning(
+          "No exposure terms found in model for ", var, ". The exposure ",
+          "coefficients are looked up as ", exposure_term, "<category> for ",
+          "the categories in cat_label, so write the exposure as ",
+          exposure_term, " in regression_formula and check its factor levels."
+        )
+      }
       next
     }
     # Pool results using Rubin's Rules for each exposure term
@@ -167,20 +243,143 @@ regression_analysis <- function(
       n_imputations = length(model_fits$fitmodel),
       target = var
     )
-    # Save results
-    output_file <- file.path(output_dir, paste0(var, "_pooled_results.csv"))
-    data.table::fwrite(pooled_results, output_file)
-
     # Rename pooled results terms to match exposure categories
     pooled_results$term <- factor(
       pooled_results$term,
       levels = exposure_terms,
       labels = cat_label
     )
+    # Save results, with the same term labels as the returned table
+    output_file <- file.path(output_dir, paste0(var, "_pooled_results.csv"))
+    data.table::fwrite(pooled_results, output_file)
     # Store in results list
     results[[var]] <- pooled_results
   }
   return(results)
+}
+
+#' Drop Imputed Datasets Without an Exposure Contrast
+#'
+#' Finds the imputed datasets (`.id`) in which the records the model uses
+#' (complete cases for the variables in `formula`) fall in fewer than two
+#' exposure categories, including a dataset in which the model uses no record.
+#' No exposure contrast can be estimated there, and the fit would stop with
+#' "contrasts can be applied only to factors with 2 or more levels". Those
+#' datasets are dropped with a warning, so the exposure terms are pooled over
+#' the rest; if every dataset is affected, the function stops.
+#'
+#' @param births Stacked imputed datasets with an `.id` column and the
+#'   exposure column.
+#' @param formula The model formula for one target.
+#' @param exposure_level_col Name of the imputed exposure column.
+#' @param target Name of the target, used in messages.
+#' @return `births` without the affected datasets.
+#'
+#' @keywords internal
+drop_single_category_datasets <- function(births, formula, exposure_level_col,
+                                          target) {
+  used <- model_rows_used(births, formula)
+  ids <- as.character(births$.id)
+  dataset_ids <- unique(ids)
+  n_categories <- vapply(
+    split(as.character(births[[exposure_level_col]])[used],
+          factor(ids[used], levels = dataset_ids)),
+    function(x) length(unique(x)),
+    integer(1)
+  )
+  single <- names(n_categories)[n_categories < 2]
+  if (length(single) == 0) {
+    return(births)
+  }
+  if (length(single) == length(dataset_ids)) {
+    stop(
+      "Model fitting failed for ", target, ": in every imputed dataset, the ",
+      "records used by the model fall in fewer than two exposure categories, ",
+      "so no exposure effect can be estimated.",
+      call. = FALSE
+    )
+  }
+  n_left <- length(dataset_ids) - length(single)
+  warning(
+    "For target '", target, "', ", length(single), " of ",
+    length(dataset_ids), " imputed datasets were skipped because the ",
+    "records used by the model fall in fewer than two exposure categories, ",
+    "so no exposure contrast can be estimated there. ",
+    if (n_left == 1) {
+      paste0(
+        "The exposure terms come from the one remaining dataset, so their ",
+        "intervals leave out the uncertainty from exposure imputation. "
+      )
+    } else {
+      paste0("The exposure terms are pooled over the other ", n_left,
+             " datasets. ")
+    },
+    "If this happens often, merge rare categories or check the exposure ",
+    "probabilities.",
+    call. = FALSE
+  )
+  # `keep` is a single symbol, so data.table evaluates it in this scope rather
+  # than as a column of `births` (a column named `single` or `ids` would
+  # otherwise be used instead of the local variables)
+  keep <- !ids %in% single
+  births[keep, ]
+}
+
+#' Records a Model Uses
+#'
+#' Flags the rows with no missing value in any variable of `formula`, the
+#' complete cases that a model fit with the default `na.action` would use.
+#'
+#' @param data A data frame or data.table.
+#' @param formula A model formula.
+#' @return A logical vector with one element per row of `data`.
+#'
+#' @keywords internal
+model_rows_used <- function(data, formula) {
+  model_vars <- intersect(all.vars(formula), names(data))
+  Reduce(`&`, lapply(model_vars, function(v) !is.na(data[[v]])),
+         rep(TRUE, nrow(data)))
+}
+
+#' Warn When the Reference Exposure Category Is Absent
+#'
+#' Exposure coefficients are contrasts with the reference category. In an
+#' imputed dataset in which no record the model uses has that category, the
+#' model uses a different baseline, so its coefficients are not comparable
+#' with those of the other datasets. Run after
+#' [drop_single_category_datasets()], so skipped datasets are not counted.
+#'
+#' @param fit_data Stacked imputed datasets (with `.id`) that will be fitted.
+#' @param formula The model formula for one target.
+#' @param exposure_level_col Name of the imputed exposure column.
+#' @param ref_level The reference exposure category.
+#' @param target Name of the target, used in messages.
+#' @return `NULL`, invisibly; called for its warning.
+#'
+#' @keywords internal
+warn_absent_reference <- function(fit_data, formula, exposure_level_col,
+                                  ref_level, target) {
+  used <- model_rows_used(fit_data, formula)
+  ids <- as.character(fit_data$.id)
+  has_ref <- vapply(
+    split(as.character(fit_data[[exposure_level_col]])[used] == ref_level,
+          factor(ids[used], levels = unique(ids))),
+    function(x) any(x, na.rm = TRUE),
+    logical(1)
+  )
+  if (!all(has_ref)) {
+    warning(
+      "For target '", target, "', the reference exposure category '",
+      ref_level, "' was drawn for no record the model uses in ", sum(!has_ref),
+      " of ",
+      length(has_ref), " imputed datasets. Their exposure coefficients are ",
+      "contrasts with a different category, so the pooled estimates mix ",
+      "contrasts. Choose a more common reference category ",
+      "(drop_cat_label_ref) or merge rare categories.",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
 }
 
 #' Resolve a model family specification to a family object
@@ -228,16 +427,22 @@ is_multinomial_spec <- function(model_family) {
 
 #' Fit a single regression model
 #'
-#' Dispatches to the appropriate fitting engine based on `model_type` and
-#' whether a generalized `family_obj` was supplied.
+#' Dispatches to the appropriate fitting engine based on `model_type`, whether
+#' a generalized `family_obj` was supplied, and `is_multinomial`.
+#'
+#' The [lme4::lmer()] and [lme4::glmer()] fits use `calc.derivs = FALSE`,
+#' which skips lme4's finite-difference gradient and Hessian checks (and their
+#' convergence warnings). [lme4::glmer()] standard errors then come from the
+#' model's `RX` matrix rather than a finite-difference Hessian.
 #'
 #' @param formula A model formula.
 #' @param data A data frame for a single imputed dataset.
 #' @param model_type One of `"fixed"`, `"random"`, or `"mixed"`.
 #' @param family_obj `NULL` for a linear model, or a family object for a
 #'   generalized (non-linear) model.
-#' @param is_multinomial Logical; if `TRUE`, fit a multinomial logistic model
-#'   with [nnet::multinom()] (requires `model_type = "fixed"`).
+#' @param is_multinomial Logical; if `TRUE`, fit a multinomial logistic model:
+#'   [nnet::multinom()] for `model_type = "fixed"`, otherwise
+#'   [mclogit::mblogit()] (see [fit_multinomial_mixed()]).
 #' @return A fitted model object.
 #'
 #' @keywords internal
@@ -251,8 +456,13 @@ fit_single_model <- function(formula, data, model_type, family_obj,
       # (grouped) data frame at summary() time. Unlike the other engines,
       # multinom keeps unused factor levels and reports a zero estimate for an
       # exposure category drawn for no record, so drop them first.
+      # Levels are dropped among the records the model uses, so a category
+      # present only in records with a missing value is not kept as an empty,
+      # zero-estimate column.
       return(nnet::multinom(
-        formula, data = droplevels(data), trace = FALSE, Hess = TRUE
+        formula,
+        data = droplevels(data[model_rows_used(data, formula), , drop = FALSE]),
+        trace = FALSE, Hess = TRUE
       ))
     }
     # Random- or mixed-effects multinomial: mclogit::mblogit, which takes the
@@ -288,9 +498,11 @@ fit_single_model <- function(formula, data, model_type, family_obj,
 #' Fit a random-/mixed-effects multinomial model
 #'
 #' Splits an `lme4`-style formula (with inline random-effects terms such as
-#' `(1 | group)`) into a fixed-effects formula plus a `random` specification
-#' (using [reformulas::nobars()] and [reformulas::findbars()]), and fits a
+#' `(1 | group)`) into a fixed-effects formula ([reformulas::nobars()]) plus a
+#' `random` specification (see [random_bar_terms()]), and fits a
 #' baseline-category multinomial logistic model with [mclogit::mblogit()].
+#' Each random-effects term is passed as written, so nested grouping such as
+#' `(1 | state/county)`, which mblogit fits natively, is kept.
 #'
 #' @param formula A model formula containing at least one random-effects term.
 #' @param data A data frame for a single imputed dataset.
@@ -300,9 +512,10 @@ fit_single_model <- function(formula, data, model_type, family_obj,
 fit_multinomial_mixed <- function(formula, data) {
   # Separate the fixed-effects part from the random-effects terms.
   fixed_formula <- reformulas::nobars(formula)
-  random_bars <- reformulas::findbars(formula)
-  random_spec <- lapply(random_bars, function(bar) {
-    stats::as.formula(paste0("~ ", deparse(bar)))
+  # Each term becomes a one-sided formula, built from the call itself rather
+  # than from deparsed text, which a long term would split over several lines
+  random_spec <- lapply(random_bar_terms(formula), function(bar) {
+    stats::as.formula(call("~", bar), env = environment(formula))
   })
   # mblogit accepts a single random formula or a list of them.
   if (length(random_spec) == 1) {
@@ -316,17 +529,45 @@ fit_multinomial_mixed <- function(formula, data) {
   )
 }
 
+#' Random-effects terms of an lme4-style formula
+#'
+#' Collects the `|` terms of a formula as written. Unlike
+#' [reformulas::findbars()], it does not expand nested grouping such as
+#' `(1 | state/county)` into `(1 | county:state) + (1 | state)`: mblogit
+#' rejects the `:` grouping but fits the nested form natively. Double-bar
+#' terms such as `(x || group)` are split into independent terms with
+#' [reformulas::expandDoubleVerts()], as lme4 does.
+#'
+#' @param formula A model formula.
+#' @return A list of calls, one per random-effects term (e.g. `1 | group`).
+#'
+#' @keywords internal
+random_bar_terms <- function(formula) {
+  collect <- function(x) {
+    if (!is.call(x)) {
+      return(list())
+    }
+    if (identical(x[[1]], as.name("|"))) {
+      return(list(x))
+    }
+    unlist(lapply(as.list(x)[-1], collect), recursive = FALSE)
+  }
+  expanded <- reformulas::expandDoubleVerts(formula)
+  # The right-hand side is the last element of a one- or two-sided formula
+  collect(expanded[[length(expanded)]])
+}
+
 #' Tidy the fixed-effect coefficients of a fitted model
 #'
 #' Returns a uniform data frame of fixed-effect terms regardless of the fitting
 #' engine used.
 #'
-#' @param model A fitted model object (`lm`, `glm`, `lmerMod`, `glmerMod`, or
-#'   `multinom`).
+#' @param model A fitted model object (`lm`, `glm`, `lmerMod`, `glmerMod`,
+#'   `multinom`, or `mblogit`).
 #' @param model_type One of `"fixed"`, `"random"`, or `"mixed"`.
 #' @param is_multinomial Logical; if `TRUE`, the model is a multinomial
-#'   [nnet::multinom()] fit and the returned data frame additionally contains a
-#'   `y.level` column.
+#'   [nnet::multinom()] or [mclogit::mblogit()] fit and the returned data frame
+#'   additionally contains a `y.level` column.
 #' @return A data frame with `term`, `estimate`, and `std.error` columns (plus
 #'   `y.level` for multinomial models).
 #'
@@ -448,7 +689,8 @@ extract_df_residual <- function(model, model_type) {
 #'   fewer datasets, because such terms are pooled over fewer imputations, or
 #'   omitted when no dataset estimates them.
 #' @param target Optional name of the outcome, used in that warning.
-#' @return Data frame with pooled estimates and confidence intervals. When
+#' @return Data frame with pooled estimates and confidence intervals, or `NULL`
+#'   when no exposure term is estimable in any dataset. When
 #'   `combined_results` contains a `y.level` column (multinomial models),
 #'   estimates are pooled per outcome level and the column is retained.
 #'
@@ -461,6 +703,10 @@ pool_estimates_by_term <- function(
   n_imputations = NULL,
   target = NULL
 ) {
+  # A data.table would evaluate the row filters below with its columns in
+  # scope, so its `term` column would replace the loop variable `term` and
+  # every row would be pooled into every term
+  combined_results <- as.data.frame(combined_results)
   # Get degrees of freedom from reference model
   deg_freedom <- extract_df_residual(reference_model, model_type)
   # Multinomial models carry an outcome-level dimension; pool within each level.
@@ -524,14 +770,12 @@ pool_estimates_by_term <- function(
   }
   pooled_results <- do.call(rbind, pooled_list)
   # Reorder columns for clarity
-  if (!is.null(pooled_results) && nrow(pooled_results) > 0) {
-    base_cols <- c(
-      "term", "q.mi", "se.mi", "statistic",
-      "conf.low", "conf.high", "p.value"
-    )
-    ordered_cols <- if (has_levels) c("y.level", base_cols) else base_cols
-    pooled_results <- pooled_results[, ordered_cols]
-  }
+  base_cols <- c(
+    "term", "q.mi", "se.mi", "statistic",
+    "conf.low", "conf.high", "p.value"
+  )
+  ordered_cols <- if (has_levels) c("y.level", base_cols) else base_cols
+  pooled_results <- pooled_results[, ordered_cols]
   return(pooled_results)
 }
 

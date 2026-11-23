@@ -1,0 +1,17 @@
+outcome,y_level,term,scale,generating_effect,population_oracle,lambda_cc_sdlog1,lambda_cc_sdlog04,lambda_all_sdlog1,lambda_all_sdlog04,note
+SBP_untreated,NA,5-10,mmHg,2,1.947,0.086,0.213,0.081,0.183,generating effect; not in the health file
+SBP_untreated,NA,10+,mmHg,4,3.887,0.226,0.368,0.237,0.35,generating effect; not in the health file
+SBP,NA,5-10,mmHg,2,1.766,0.086,0.213,0.081,0.183,generating effect is on untreated SBP; treatment dilutes the measured effect
+SBP,NA,10+,mmHg,4,3.557,0.226,0.368,0.237,0.35,generating effect is on untreated SBP; treatment dilutes the measured effect
+DBP_untreated,NA,5-10,mmHg,1,1.028,0.086,0.213,0.081,0.183,generating effect; not in the health file
+DBP_untreated,NA,10+,mmHg,2,1.948,0.226,0.368,0.237,0.35,generating effect; not in the health file
+DBP,NA,5-10,mmHg,1,0.919,0.086,0.213,0.081,0.183,generating effect is on untreated DBP; treatment dilutes the measured effect
+DBP,NA,10+,mmHg,2,1.748,0.226,0.368,0.237,0.35,generating effect is on untreated DBP; treatment dilutes the measured effect
+hypertension,NA,5-10,log odds ratio,NA,0.175,0.086,0.213,0.081,0.183,derived from measured BP and medication
+hypertension,NA,10+,log odds ratio,NA,0.344,0.226,0.368,0.237,0.35,derived from measured BP and medication
+bp_stage,1_elevated,5-10,log odds ratio vs 0_normal,NA,0.108,0.086,0.213,0.081,0.183,derived from measured BP (ACC/AHA 2017)
+bp_stage,1_elevated,10+,log odds ratio vs 0_normal,NA,0.253,0.226,0.368,0.237,0.35,derived from measured BP (ACC/AHA 2017)
+bp_stage,2_stage1,5-10,log odds ratio vs 0_normal,NA,0.168,0.086,0.213,0.081,0.183,derived from measured BP (ACC/AHA 2017)
+bp_stage,2_stage1,10+,log odds ratio vs 0_normal,NA,0.346,0.226,0.368,0.237,0.35,derived from measured BP (ACC/AHA 2017)
+bp_stage,3_stage2,5-10,log odds ratio vs 0_normal,NA,0.28,0.086,0.213,0.081,0.183,derived from measured BP (ACC/AHA 2017)
+bp_stage,3_stage2,10+,log odds ratio vs 0_normal,NA,0.567,0.226,0.368,0.237,0.35,derived from measured BP (ACC/AHA 2017)

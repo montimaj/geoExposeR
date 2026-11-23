@@ -28,7 +28,6 @@ validate_all_inputs(
   drop_cat_label_ref = NULL,
   conc_cutoffs = NULL,
   prob_columns = NULL,
-  validate_cutoffs = TRUE,
   columns_to_select = NULL,
   rucc_col = NULL,
   id_col = NULL,
@@ -37,10 +36,13 @@ validate_all_inputs(
   record_id_col = NULL,
   pwell_col = NULL,
   mice_covs = NULL,
-  apply_imputation_fallback = TRUE
+  apply_imputation_fallback = TRUE,
+  format_ids = TRUE
 )
 }
 \arguments{
+\item{birth_data_txt}{Path to the health (birth) data file}
+
 \item{model_prob_csv}{Path to modeled probability data CSV file}
 
 \item{conc_data_csv}{Path to measured concentration data CSV file}
@@ -71,19 +73,24 @@ models, or \code{NULL} for a linear model}
 
 \item{conc_sd_col}{Column name for concentration lognormal sdlog}
 
+\item{conc_raw_col}{Column name for raw concentration values}
+
+\item{default_sdlog}{Default lognormal sdlog}
+
 \item{seed}{Random seed for reproducibility}
 
-\item{cat_label}{Exposure category label}
+\item{cat_label}{Exposure category labels, one per column of \code{prob_cols}}
 
 \item{exposure_level_col}{Column name for exposure level}
 
-\item{drop_cat_label_ref}{Regular expression to drop exposure categories}
+\item{drop_cat_label_ref}{The reference exposure category: a single label
+of \code{cat_label}, matched exactly}
 
 \item{conc_cutoffs}{Concentration cutoffs for exposure categories}
 
-\item{prob_columns}{Probability columns to include in analysis}
-
-\item{validate_cutoffs}{Whether to validate cutoffs}
+\item{prob_columns}{Optional names of probability columns, checked for
+type, emptiness, NA and duplicates. \code{\link[=perform_sensitivity_analysis]{perform_sensitivity_analysis()}} does
+not pass it (it uses \code{prob_cols}).}
 
 \item{columns_to_select}{Columns to select from the data}
 
@@ -102,11 +109,16 @@ models, or \code{NULL} for a linear model}
 \item{mice_covs}{Covariates for MICE imputation}
 
 \item{apply_imputation_fallback}{Whether to apply imputation fallback}
+
+\item{format_ids}{Whether to apply smart identifier formatting}
 }
 \value{
 NULL (throws error if validation fails)
 }
 \description{
-Validate Input Parameters for Sensitivity Analysis
+Checks the arguments of \code{\link[=perform_sensitivity_analysis]{perform_sensitivity_analysis()}} and the contents
+of its input files before any data are loaded. The checks of an argument
+that is \code{NULL} are skipped; \code{\link[=validate_required_inputs]{validate_required_inputs()}} reports the
+arguments the analysis cannot run without.
 }
 \keyword{internal}

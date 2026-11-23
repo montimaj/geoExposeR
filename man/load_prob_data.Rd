@@ -11,7 +11,9 @@ load_prob_data(model_prob_csv, prob_cols, pop_well_col)
 
 \item{prob_cols}{Column names for exposure probability categories}
 
-\item{pop_well_col}{Column name for population weights}
+\item{pop_well_col}{Column name for population weights. They are used only
+to average several rows that share an identifier (for example, the grid
+cells of one county), and have no effect when each unit has one row.}
 }
 \value{
 List with probability data, probability matrix, and cell populations

@@ -2,15 +2,17 @@
 #' Example: Running geoExposeR with Data Ingestion Pipeline
 #' =============================================================================
 #' 
-#' This script demonstrates a complete data ingestion pipeline using all
-#' the data preparation functions in geoExposeR:
+#' This script demonstrates a data ingestion pipeline using the data
+#' preparation functions in geoExposeR:
 #' 
-#'   - prepare_prob_data(): Extract probabilities from GeoTIFF rasters
 #'   - prepare_conc_data(): Convert concentration data to lognormal parameters
 #'   - format_health_data(): Standardize health outcome data
-#'   - add_well_percentages(): Merge private well population data
+#'   - add_well_percentages(): Merge private well percentages
 #'   - subset_by_geography(): Filter data by geographic region
 #'   - validate_prepared_inputs(): Comprehensive input validation
+#'
+#' The remaining function, prepare_prob_data(), extracts probabilities from
+#' GeoTIFF rasters; it is shown in run_geoExposeR_from_geotiff.R.
 #' 
 #' This example creates mock data in various formats to demonstrate each
 #' function's capabilities.
@@ -45,6 +47,10 @@ pkg_dir <- getwd()
 output_dir <- file.path(pkg_dir, "examples", "output_pipeline")
 if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
 
+# The mock data below are drawn with runif(), sample() and rnorm(); fixing the
+# seed makes every run print the same output
+set.seed(42)
+
 # Load original data for reference (from examples/input_data/)
 prob_orig <- fread(file.path(pkg_dir, "examples", "input_data", "prob_dom.csv"))
 conc_orig <- fread(file.path(pkg_dir, "examples", "input_data", "conc_dom.csv"))
@@ -64,6 +70,11 @@ cat("=== Testing prepare_conc_data() ===\n\n")
 # 3a. Raw concentration data with population weighting
 cat("3a. Processing raw concentration data with population weighting...\n")
 
+# Mock data: the 14 counties without a measurement get random values, so that
+# every county has one. With real data, leave missing measurements as NA:
+# prepare_conc_data() keeps those units, with NA conc_meanlog and conc_sdlog,
+# so that they use the modeled probabilities alone (see
+# run_geoExposeR_from_geotiff.R).
 conc_raw <- data.frame(
   county_fips = conc_orig$id,
   concentration = ifelse(is.na(conc_orig$weighted_as20062008),
@@ -106,8 +117,8 @@ conc_processed_agg <- prepare_conc_data(
   input_type = "summary"
 )
 
-cat("  Result has meanlog and sdlog columns:",
-    all(c("meanlog", "sdlog") %in% names(conc_processed_agg)), "\n\n")
+cat("  Result has conc_meanlog and conc_sdlog columns:",
+    all(c("conc_meanlog", "conc_sdlog") %in% names(conc_processed_agg)), "\n\n")
 
 # ==============================================================================
 # Step 4: Demonstrate format_health_data() with Various Formats
@@ -238,25 +249,32 @@ cat("=== Testing validate_prepared_inputs() ===\n\n")
 # Create properly formatted files for validation
 temp_dir <- tempdir()
 
-# Probability file
+# Probability file. Wells_2010 (used as pop_well_col in Step 8) is a stand-in:
+# the example data have no private-well population, so it holds the
+# public-supply population (pub_water_pop, NA replaced by 1000). The package
+# uses it only to weight rows that share an ID; with one row per county, it
+# has no effect. PWELL is the private-well percentage (0-100).
 prob_valid <- data.frame(
   GEOID10 = sprintf("%05d", prob_orig$id),
   prob_C1 = prob_orig$RFCprobC1,
   prob_C2 = prob_orig$RFCprobC2,
   prob_C3 = prob_orig$RFCprobC3,
   Wells_2010 = ifelse(is.na(prob_orig$pub_water_pop), 1000, prob_orig$pub_water_pop),
-  PWELL = prob_orig$Dom_Pop_Percent / 100
+  PWELL = prob_orig$Dom_Pop_Percent
 )
 prob_path <- file.path(temp_dir, "prob_valid.csv")
 fwrite(prob_valid, prob_path)
 
-# Concentration file
+# Concentration file. Concentrations are floored at 0.1 ug/L, so a measured 0
+# gets meanlog = log(0.1), as in the package's own conversions. Counties
+# without a measurement keep conc_meanlog = NA, so the analysis gives them the
+# modeled probabilities alone (the package default). PWELL_private_pct is a
+# percentage (0-100), not a 0-1 fraction.
 conc_valid <- data.frame(
   GEOID10 = sprintf("%05d", conc_orig$id),
-  conc_meanlog = log(pmax(0.1, ifelse(is.na(conc_orig$weighted_as20062008),
-                                         1, conc_orig$weighted_as20062008))),
+  conc_meanlog = log(pmax(0.1, conc_orig$weighted_as20062008)),
   conc_sdlog = 1.0,
-  PWELL_private_pct = conc_orig$Dom_Pop_Percent / 100
+  PWELL_private_pct = conc_orig$Dom_Pop_Percent
 )
 conc_path <- file.path(temp_dir, "conc_valid.csv")
 fwrite(conc_valid, conc_path)
@@ -315,7 +333,7 @@ conc_for_analysis[, id := as.integer(id)]
 
 merged <- merge(prob_for_analysis, conc_for_analysis[, .(id, conc_meanlog, conc_sdlog)],
                 by = "id", all.x = TRUE)
-merged[, Dom_Pop_Percent := PWELL * 100]
+merged[, Dom_Pop_Percent := PWELL]  # private-well percentage (0-100)
 
 merged_path <- file.path(output_dir, "merged_data.csv")
 fwrite(merged, merged_path)
@@ -327,7 +345,9 @@ health_for_analysis[, id := as.integer(id)]
 health_analysis_path <- file.path(output_dir, "health_data.txt")
 fwrite(health_for_analysis, health_analysis_path, sep = "\t")
 
-# Run analysis
+# Run analysis. Most counties are almost certainly below 5 ug/L, so an exposure
+# category is sometimes drawn for no record in an imputed dataset; its term is
+# then pooled over fewer datasets, with a warning.
 cat("Running sensitivity analysis...\n")
 
 results <- tryCatch({

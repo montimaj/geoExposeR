@@ -2,7 +2,7 @@
 % Please edit documentation in R/data-loading.R
 \name{calculate_conc_lognormal_params}
 \alias{calculate_conc_lognormal_params}
-\title{Calculate Concentration Lognormal Parameters}
+\title{Add Missing Concentration Lognormal Parameters}
 \usage{
 calculate_conc_lognormal_params(
   datmatx_conc,
@@ -27,8 +27,13 @@ calculate_conc_lognormal_params(
 Modified concentration data frame with lognormal parameters
 }
 \description{
-Automatically calculates lognormal parameters (meanlog, sdlog) from raw
-concentration values if the lognormal columns don't exist.
+Adds the lognormal parameter columns that the concentration data lack. A
+missing meanlog column is calculated from the raw concentrations in
+\code{conc_raw_col}. A missing sdlog column is set to the constant
+\code{default_sdlog}: only the meanlog is derived from the data. Existing columns
+are kept as they are, and an existing meanlog column takes precedence over
+\code{conc_raw_col}, with a message (or a warning, if that column is entirely
+missing, since then no unit has a measured concentration).
 }
 \details{
 The meanlog is \code{log(concentration + 0.1)}, so a measured concentration of

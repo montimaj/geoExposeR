@@ -30,8 +30,9 @@ validate_prepared_inputs(
 
 \item{prob_data_cols}{Character vector. Probability column names in probability data.}
 
-\item{fix_issues}{Logical. Whether to attempt automatic fixes for common
-issues. Default is FALSE.}
+\item{fix_issues}{Logical. Reserved for future use: it currently has no
+effect (the files are only checked, never changed), and \code{TRUE} gives a
+warning. Default is FALSE.}
 }
 \value{
 A list with validation results including:
@@ -45,6 +46,25 @@ A list with validation results including:
 \description{
 Performs comprehensive validation of prepared input files to ensure they
 are ready for use with geoExposeR.
+}
+\details{
+Besides missing files and columns, the issues include probability,
+\code{conc_meanlog}, \code{conc_sdlog} and \code{PWELL_private_pct} columns that are not
+numeric (e.g., text such as "<1"), a probability column with no values,
+probabilities below 0 or above 1, sdlog values that are not positive,
+\code{PWELL_private_pct} values outside 0-100, and identifiers present in only
+one of the two exposure files: \code{\link[=perform_sensitivity_analysis]{perform_sensitivity_analysis()}} needs the
+same units in both, so a unit without a measurement needs a concentration
+row with empty \code{conc_meanlog} and \code{conc_sdlog} (as \code{\link[=prepare_conc_data]{prepare_conc_data()}}
+writes it). The warnings include probability rows with missing values or
+sums other than 1, a \code{conc_meanlog}, \code{conc_sdlog} or \code{PWELL_private_pct}
+column with no values, \code{PWELL_private_pct} values that all lie between 0
+and 1 (fractions rather than percentages), meanlog values outside -5 to 10,
+health records without an identifier, identifiers that are not 5
+characters long, and problems reported while reading the health file. The
+separator of the health file is detected, so a \code{.txt} file may be tab-,
+comma- or otherwise delimited, and its empty fields are read as missing
+values.
 }
 \examples{
 \dontrun{

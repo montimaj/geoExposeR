@@ -18,12 +18,33 @@ create_weighted_prob_matrix(
 
 \item{datmatx_conc}{Concentration data frame}
 
-\item{pwell_col}{Column name for private well percentage}
+\item{pwell_col}{Column name for the percentage (0-100) of the population
+using private wells, which is the weight of the modeled probabilities}
 }
 \value{
 Combined weighted probability matrix
 }
 \description{
-Create Weighted Probability Matrix
+Combines the modeled and measured probabilities of each row, weighted by
+the share of the population using private wells:
+\code{pwell / 100 * modeled + (1 - pwell / 100) * measured}, where \code{pwell} is
+the row's \code{pwell_col} value, a percentage from 0 to 100.
+}
+\details{
+A probability row with any missing value is missing as a whole. Rows that
+cannot be combined use the complete source alone:
+\itemize{
+\item a missing measured row (no concentration, or a missing meanlog or
+sdlog) gives the modeled probabilities alone;
+\item a missing modeled row gives the measured probabilities alone
+(\code{\link[=load_and_process_exposure_data]{load_and_process_exposure_data()}} then sets the row to \code{NA} if
+another row of its unit has modeled probabilities, so that only a unit
+without any modeled row uses the measured probabilities alone);
+\item if both rows are complete but the \code{pwell_col} value is missing,
+the modeled probabilities are used alone, with a warning;
+\item if both rows are missing, the combined row is \code{NA}:
+\code{\link[=impute_exposure]{impute_exposure()}} leaves it out of its unit, and reports a unit
+without any other valid row as having no valid probability vector.
+}
 }
 \keyword{internal}

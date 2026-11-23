@@ -16,8 +16,10 @@ A fitted \code{\link[mclogit:mblogit]{mclogit::mblogit()}} model object.
 }
 \description{
 Splits an \code{lme4}-style formula (with inline random-effects terms such as
-\code{(1 | group)}) into a fixed-effects formula plus a \code{random} specification
-(using \code{\link[reformulas:nobars]{reformulas::nobars()}} and \code{\link[reformulas:formfuns]{reformulas::findbars()}}), and fits a
+\code{(1 | group)}) into a fixed-effects formula (\code{\link[reformulas:nobars]{reformulas::nobars()}}) plus a
+\code{random} specification (see \code{\link[=random_bar_terms]{random_bar_terms()}}), and fits a
 baseline-category multinomial logistic model with \code{\link[mclogit:mblogit]{mclogit::mblogit()}}.
+Each random-effects term is passed as written, so nested grouping such as
+\code{(1 | state/county)}, which mblogit fits natively, is kept.
 }
 \keyword{internal}

@@ -23,24 +23,55 @@
 #'   "random"   lme4::lmer     lme4::glmer          mclogit::mblogit
 #'   "mixed"    lme4::lmer     lme4::glmer          mclogit::mblogit
 #'
-#' Data come from examples/input_data/ (the Dominion arsenic example). The
+#' Data come from examples/input_data/ (the bundled arsenic example). The
 #' continuous outcome is systolic blood pressure (SBP); for the other variants
 #' we derive a binary outcome (high_SBP = SBP >= 140), a count outcome
 #' (sbp_events), and a 3-level categorical outcome (bp_stage) so the same
 #' workflow can showcase generalized and multinomial models.
 #'
-#' NOTE ON THE RANDOM-EFFECTS GROUPING FACTOR
+#' NOTE ON THE RANDOM-EFFECTS GROUPING FACTORS
 #' ------------------------------------------------------------------------------
-#' The random-/mixed-effects variants below group by `age_decade` purely to
-#' exercise the random-effects machinery in a compact way. Every `(1 | ...)`
-#' term here is a random INTERCEPT (a group-specific baseline) with NO random
-#' slope, so the arsenic effect is assumed constant across groups. Grouping on
-#' `age_decade` treats age as a *contextual* variable (one baseline per age
-#' band); with only 5 levels the between-group variance is estimated from very
-#' few groups and is shown for illustration, not as a recommended analysis. A
-#' real geographic study would group by county, `(1 | id)`, which has many
-#' levels with multiple participants each (see run_geoExposeR_example.R). To
-#' simply adjust for age, use the fixed effect `+ as.factor(age_decade)`.
+#' Every `(1 | ...)` term here is a random INTERCEPT (a group-specific
+#' baseline) with NO random slope, so the arsenic effect is assumed constant
+#' across groups.
+#'   - The "random" variants group by `age_decade`, `(1 | age_decade)`, purely
+#'     to exercise the random-effects machinery in a compact way. This treats
+#'     age as a *contextual* variable (one baseline per age band); with only 5
+#'     levels the between-group variance is estimated from very few groups,
+#'     so it is shown for illustration, not as a recommended analysis.
+#'   - The "mixed" variants adjust for age with the fixed effect
+#'     `as.factor(age_decade)` and add a random intercept by county, `(1 | id)`,
+#'     the structure of a real geographic study: exposure is assigned by
+#'     county, and each county has several participants (see
+#'     run_geoExposeR_example.R). The same variable should not be both: with
+#'     `+ as.factor(age_decade) + (1 | age_decade)` the fixed effects absorb
+#'     every difference between age bands, the random-intercept variance is
+#'     not identifiable, and the fit equals the fixed-effects one.
+#' To simply adjust for age, use the fixed effect `+ as.factor(age_decade)`.
+#'
+#' NOTE ON THE LOGISTIC AND MULTINOMIAL VARIANTS
+#' ------------------------------------------------------------------------------
+#' The bundled data are too sparse for these models, so their estimates must
+#' not be interpreted: they only show that each engine runs. Most of the 50
+#' counties are almost certainly below 5 ug/L, so each imputed dataset puts
+#' only 1 to 4 counties (4 to 35 records) in each of the 5-10 and 10+
+#' categories, and those records have few or no events (19 of the 396 records
+#' have SBP >= 140). The fits show (quasi-)complete separation: standard
+#' errors from tens to millions, glm.fit and mclogit warnings ("fitted
+#' probabilities numerically 0 or 1", "Inner iterations did not coverge",
+#' "Algorithm did not converge"), and no warning at all from glmer.
+#' run_variant() prints a CAUTION line when a non-linear model's se.mi
+#' exceeds 5. For binary (glmer) and multi-category (mblogit) models on data
+#' that support them, see the simulated cohort examples,
+#' examples/run_simulated_*.R, described in examples/simulated/README.md.
+#'
+#' NOTE ON OUTCOME CATEGORIES
+#' ------------------------------------------------------------------------------
+#' The package turns a text outcome into a factor with alphabetically sorted
+#' levels, and the first level is the reference outcome. With the labels
+#' "normal"/"elevated"/"stage2", "elevated" would be the reference, so bp_stage
+#' is written as "0_normal"/"1_elevated"/"2_stage2" to keep "normal" first.
+#' high_SBP is coded 0/1, so the logistic models give the log-odds of 1.
 #'
 #' Author: Dr. Sayantan Majumdar (sayantan.majumdar@dri.edu)
 #' =============================================================================
@@ -84,14 +115,18 @@ stopifnot(
 # augment the file with:
 #   - high_SBP    : 1 if SBP >= 140 (stage-2 hypertension), else 0  (binomial)
 #   - sbp_events  : a small non-negative count derived from SBP       (poisson)
-#   - bp_stage    : 3-level category "normal"/"elevated"/"stage2" (multinomial)
+#   - bp_stage    : 3-level category (multinomial): "0_normal" (SBP < 120),
+#                   "1_elevated" (120-139: elevated or stage 1 under ACC/AHA
+#                   2017) and "2_stage2" (SBP >= 140, as for high_SBP). The
+#                   numeric prefixes make "0_normal" the reference outcome.
 demographics <- data.table::fread(demographics_data_path)
 demographics$high_SBP <- as.integer(demographics$SBP >= 140)
 demographics$sbp_events <- pmax(0L, round((demographics$SBP - 110) / 15))
 demographics$bp_stage <- as.character(cut(
   demographics$SBP,
   breaks = c(-Inf, 120, 140, Inf),
-  labels = c("normal", "elevated", "stage2")
+  labels = c("0_normal", "1_elevated", "2_stage2"),
+  right = FALSE  # intervals [120, 140) and [140, Inf): 120 is not "normal"
 ))
 
 augmented_demographics_path <- file.path(
@@ -167,6 +202,15 @@ run_variant <- function(label, regression_formula, target,
 
   if (!is.null(result) && target %in% names(result)) {
     print(result[[target]])
+    # On the log scale of a logistic, Poisson or multinomial model, a pooled
+    # standard error above about 5 means the data hold almost no information
+    # on that contrast, usually because of (quasi-)complete separation
+    n_unstable <- sum(result[[target]]$se.mi > 5, na.rm = TRUE)
+    if (!is.null(model_family) && n_unstable > 0) {
+      cat("  CAUTION:", n_unstable, "of", nrow(result[[target]]),
+          "estimates have se.mi > 5 (separation in sparse data);",
+          "do not interpret them.\n")
+    }
   }
   invisible(result)
 }
@@ -195,12 +239,12 @@ run_variant(
   model_family = NULL
 )
 
-# 3. Linear MIXED-effects model (the package default): fixed covariate plus a
-#    random intercept.
+# 3. Linear MIXED-effects model (the package default): age_decade as a fixed
+#    covariate plus a random intercept by county, (1 | id).
 run_variant(
   label = "Linear mixed effects",
   regression_formula =
-    "~ as.factor(ExposureLevel) + as.factor(age_decade) + (1 | age_decade)",
+    "~ as.factor(ExposureLevel) + as.factor(age_decade) + (1 | id)",
   target = "SBP",
   model_type = "mixed",
   model_family = NULL
@@ -231,13 +275,13 @@ run_variant(
   model_family = "binomial"
 )
 
-# 6. Non-linear MIXED-effects model: Poisson count model with a random
-#    intercept via lme4::glmer. A family object is passed instead of a name to
-#    show that both forms are accepted.
+# 6. Non-linear MIXED-effects model: Poisson count model with age_decade as a
+#    fixed covariate and a county random intercept via lme4::glmer. A family
+#    object is passed instead of a name to show that both forms are accepted.
 run_variant(
   label = "Poisson mixed effects",
   regression_formula =
-    "~ as.factor(ExposureLevel) + as.factor(age_decade) + (1 | age_decade)",
+    "~ as.factor(ExposureLevel) + as.factor(age_decade) + (1 | id)",
   target = "sbp_events",
   model_type = "mixed",
   model_family = poisson()
@@ -268,12 +312,12 @@ run_variant(
   model_family = "multinomial"
 )
 
-# 9. Multinomial MIXED-effects model: fixed covariate plus a random intercept
-#    via mclogit::mblogit.
+# 9. Multinomial MIXED-effects model: age_decade as a fixed covariate plus a
+#    county random intercept via mclogit::mblogit.
 run_variant(
   label = "Multinomial mixed effects",
   regression_formula =
-    "~ as.factor(ExposureLevel) + as.factor(age_decade) + (1 | age_decade)",
+    "~ as.factor(ExposureLevel) + as.factor(age_decade) + (1 | id)",
   target = "bp_stage",
   model_type = "mixed",
   model_family = "multinomial"
@@ -293,8 +337,14 @@ cat("  ratio relative to the reference category.\n")
 cat("- Poisson models: q.mi is a log-rate ratio; exp(q.mi) gives the rate\n")
 cat("  ratio relative to the reference category.\n")
 cat("- Multinomial models: one estimate per outcome category (y.level); q.mi\n")
-cat("  is a log-odds ratio for that category vs the reference category.\n")
-cat("- Random effects here are random INTERCEPTS grouped by age_decade (a\n")
-cat("  contextual variable, no random slope); a geographic analysis would\n")
-cat("  group by county, (1 | id). See run_geoExposeR_example.R.\n")
+cat("  is a log-odds ratio for that category vs the reference outcome\n")
+cat("  category, 0_normal (the first in sorted order).\n")
+cat("- Random effects are random INTERCEPTS (no random slope): by age_decade\n")
+cat("  in the random variants (a contextual variable with only 5 levels, for\n")
+cat("  illustration), and by county, (1 | id), in the mixed variants, which\n")
+cat("  adjust for age_decade as a fixed effect. See run_geoExposeR_example.R.\n")
+cat("- The logistic and multinomial estimates above are NOT interpretable:\n")
+cat("  these data are too sparse for them (separation; see the CAUTION\n")
+cat("  lines). For such models on data that support them, see\n")
+cat("  examples/run_simulated_*.R and examples/simulated/README.md.\n")
 cat("=====================================================\n")

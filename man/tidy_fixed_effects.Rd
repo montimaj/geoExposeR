@@ -7,14 +7,14 @@
 tidy_fixed_effects(model, model_type, is_multinomial = FALSE)
 }
 \arguments{
-\item{model}{A fitted model object (\code{lm}, \code{glm}, \code{lmerMod}, \code{glmerMod}, or
-\code{multinom}).}
+\item{model}{A fitted model object (\code{lm}, \code{glm}, \code{lmerMod}, \code{glmerMod},
+\code{multinom}, or \code{mblogit}).}
 
 \item{model_type}{One of \code{"fixed"}, \code{"random"}, or \code{"mixed"}.}
 
 \item{is_multinomial}{Logical; if \code{TRUE}, the model is a multinomial
-\code{\link[nnet:multinom]{nnet::multinom()}} fit and the returned data frame additionally contains a
-\code{y.level} column.}
+\code{\link[nnet:multinom]{nnet::multinom()}} or \code{\link[mclogit:mblogit]{mclogit::mblogit()}} fit and the returned data frame
+additionally contains a \code{y.level} column.}
 }
 \value{
 A data frame with \code{term}, \code{estimate}, and \code{std.error} columns (plus

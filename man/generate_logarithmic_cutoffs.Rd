@@ -13,6 +13,8 @@ generate_logarithmic_cutoffs(n_categories)
 Numeric vector of logarithmically spaced cutoffs
 }
 \description{
-Generate Logarithmic Cutoffs for Unusual Category Counts
+The cutoffs are rounded to one decimal place, or to as many more as needed
+to keep them distinct (from 37 categories, one decimal place would merge
+neighbouring cutoffs into zero-width categories).
 }
 \keyword{internal}

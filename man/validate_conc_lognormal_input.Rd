@@ -13,6 +13,7 @@ validate_conc_lognormal_input(
 }
 \description{
 Validates that either lognormal columns exist or concentration column
-is provided for automatic calculation.
+is provided for automatic calculation, and checks the sdlog values when
+the sdlog column exists.
 }
 \keyword{internal}

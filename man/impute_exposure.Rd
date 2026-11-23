@@ -21,9 +21,11 @@ impute_exposure(
 \item{datmatx_prob}{Data frame containing probability data with geographic
 identifiers}
 
-\item{rasterprob_combined}{Matrix of combined probability distributions}
+\item{rasterprob_combined}{Matrix of combined probability distributions,
+one row per row of \code{datmatx_prob} and one column per category}
 
-\item{cellpop}{Vector of cell population weights}
+\item{cellpop}{Vector of cell population weights, used only to average
+the rows of a unit with several rows (see Details)}
 
 \item{births}{Data frame containing birth records}
 
@@ -39,7 +41,8 @@ identifiers}
 
 \item{apply_imputation_fallback}{Logical indicating whether to apply fallback
 imputation for missing exposure levels. The fallback fills missing
-values with the most common category in the respective dataset. If
+values with the most common category in the respective dataset; a tie
+goes to the category that comes first in \code{cat_label}. If
 enabled, this fallback will be applied to any missing exposure levels
 after the initial imputation step. Otherwise, it will remove any rows
 with missing exposure levels.}
@@ -50,5 +53,23 @@ List of imputed datasets
 \description{
 Internal function to create multiple imputed datasets with
 exposure levels based on county-level probability distributions.
+}
+\details{
+Each exposure unit (a value of \code{id_col}) gets one probability vector, from
+which a category is drawn for every imputed dataset; all health records of
+a unit share its draw. A row of \code{rasterprob_combined} is a valid
+probability vector when every category holds a finite, non-negative value.
+Any other row, such as a NoData cell with missing probabilities, is left out
+of its unit as a whole. A unit with one valid row uses that row. A unit with
+several valid rows uses their mean weighted by \code{cellpop}: a row whose weight
+is missing, zero, negative or infinite is left out of the weighted mean, and
+when no row has a usable weight the rows are averaged without weights. A
+unit with no valid row, or whose probabilities sum to zero, has no valid
+probability vector.
+
+Health records whose identifier matches no unit, or whose unit has no valid
+probability vector, receive no imputed exposure. A warning gives their
+number and a few of their identifiers. When no health record can receive an
+exposure, the function stops with an error instead.
 }
 \keyword{internal}

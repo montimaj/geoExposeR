@@ -4,7 +4,19 @@
 \alias{validate_exposure_categories}
 \title{Validate Exposure Category Parameters}
 \usage{
-validate_exposure_categories(cat_label, drop_cat_label_ref)
+validate_exposure_categories(cat_label, drop_cat_label_ref, prob_cols = NULL)
+}
+\arguments{
+\item{cat_label}{Exposure category labels}
+
+\item{drop_cat_label_ref}{The reference category: a single label of
+\code{cat_label}}
+
+\item{prob_cols}{Probability columns, one per category. When both are
+given, \code{cat_label} must have one label per column.}
+}
+\value{
+NULL (throws error if validation fails)
 }
 \description{
 Validate Exposure Category Parameters

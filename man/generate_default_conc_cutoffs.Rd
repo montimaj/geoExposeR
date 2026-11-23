@@ -13,6 +13,13 @@ generate_default_conc_cutoffs(n_categories)
 Numeric vector of concentration cutoffs
 }
 \description{
-Generate Default Concentration Cutoffs Based on Probability Categories
+Used when \code{conc_cutoffs} is \code{NULL}. The schemes are fixed values on the
+arsenic scale, in ug/L: \code{c(5)} for 2 categories, \code{c(5, 10)} for 3,
+\code{c(2.5, 5, 10)} for 4, \code{c(1, 5, 10, 20)} for 5, \code{c(1, 3, 5, 10, 20)} for 6
+and \code{c(1, 2.5, 5, 7.5, 10, 20)} for 7. From 8 categories, the cutoffs are
+spaced logarithmically from 0.5 to 50 (\code{\link[=generate_logarithmic_cutoffs]{generate_logarithmic_cutoffs()}}).
+They are not meaningful for other contaminants or units (for example PM2.5
+in ug/m3 or nitrate in mg/L): supply \code{conc_cutoffs} for those. Either way,
+\code{cat_label} needs one label per category.
 }
 \keyword{internal}

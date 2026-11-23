@@ -15,6 +15,7 @@ validate_imputed_datasets(imputed_datasets, exposure_level_col, cat_label)
 }
 \description{
 Internal function to validate that exposure imputation was
-successful.
+successful: every dataset has the exposure column, at least one record,
+no missing exposure and only labels from \code{cat_label}.
 }
 \keyword{internal}

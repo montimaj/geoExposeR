@@ -1,0 +1,9 @@
+outcome,y_level,term,scale,generating_effect,population_oracle,lambda_cc_sdlog1,lambda_cc_sdlog015,lambda_all_sdlog1,lambda_all_sdlog015,note
+FEV1_pctpred,NA,9-12,percentage points of predicted,-1.5,-1.562,0.197,0.282,0.275,0.303,generating effect on FEV1 % predicted
+FEV1_pctpred,NA,12+,percentage points of predicted,-3,-3.041,0.273,0.514,0.404,0.516,generating effect on FEV1 % predicted
+asthma,NA,9-12,log odds ratio,0.182,0.196,0.197,0.282,0.275,0.303,generating log odds ratio is conditional on the unit effect and BMI; population value is marginal over them
+asthma,NA,12+,log odds ratio,0.47,0.455,0.273,0.514,0.404,0.516,generating log odds ratio is conditional on the unit effect and BMI; population value is marginal over them
+fev1_severity,1_mild,9-12,log odds ratio vs 0_normal,NA,0.181,0.197,0.282,0.275,0.303,derived from FEV1 % predicted (80 / 70 cut-offs)
+fev1_severity,1_mild,12+,log odds ratio vs 0_normal,NA,0.337,0.273,0.514,0.404,0.516,derived from FEV1 % predicted (80 / 70 cut-offs)
+fev1_severity,2_moderate_plus,9-12,log odds ratio vs 0_normal,NA,0.285,0.197,0.282,0.275,0.303,derived from FEV1 % predicted (80 / 70 cut-offs)
+fev1_severity,2_moderate_plus,12+,log odds ratio vs 0_normal,NA,0.554,0.273,0.514,0.404,0.516,derived from FEV1 % predicted (80 / 70 cut-offs)

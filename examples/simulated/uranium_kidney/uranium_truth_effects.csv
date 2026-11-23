@@ -1,0 +1,11 @@
+outcome,y_level,term,scale,generating_effect,population_oracle,lambda_cc_sdlog1,lambda_cc_sdlog04,lambda_all_sdlog1,lambda_all_sdlog04,note
+eGFR,NA,10-30,mL/min/1.73 m2,-2,-1.969,0.166,0.294,0.159,0.257,generating effect on eGFR before truncation to 5-150 and rounding
+eGFR,NA,30+,mL/min/1.73 m2,-4,-4.016,0.188,0.285,0.216,0.293,generating effect on eGFR before truncation to 5-150 and rounding
+log_uacr,NA,10-30,log mg/g,0.1,0.098,0.166,0.294,0.159,0.257,generating effect; latent (truth file only); enters ckd
+log_uacr,NA,30+,log mg/g,0.2,0.198,0.188,0.285,0.216,0.293,generating effect; latent (truth file only); enters ckd
+ckd,NA,10-30,log odds ratio,NA,0.228,0.166,0.294,0.159,0.257,derived: eGFR < 60 or UACR >= 30 mg/g (KDIGO 2012)
+ckd,NA,30+,log odds ratio,NA,0.437,0.188,0.285,0.216,0.293,derived: eGFR < 60 or UACR >= 30 mg/g (KDIGO 2012)
+gfr_category,1_G2,10-30,log odds ratio vs 0_G1,NA,0.217,0.166,0.294,0.159,0.257,derived from eGFR (KDIGO 2012 G1 / G2 / G3-G5)
+gfr_category,1_G2,30+,log odds ratio vs 0_G1,NA,0.429,0.188,0.285,0.216,0.293,derived from eGFR (KDIGO 2012 G1 / G2 / G3-G5)
+gfr_category,2_G3plus,10-30,log odds ratio vs 0_G1,NA,0.454,0.166,0.294,0.159,0.257,derived from eGFR (KDIGO 2012 G1 / G2 / G3-G5)
+gfr_category,2_G3plus,30+,log odds ratio vs 0_G1,NA,0.891,0.188,0.285,0.216,0.293,derived from eGFR (KDIGO 2012 G1 / G2 / G3-G5)

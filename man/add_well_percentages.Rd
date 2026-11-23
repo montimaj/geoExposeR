@@ -17,7 +17,7 @@ add_well_percentages(
 \item{target_data}{A data.table or data frame to add well percentages to.}
 
 \item{well_data}{A data frame containing private well percentages by
-geographic unit.}
+geographic unit, with one row per unit.}
 
 \item{target_id_col}{Character. Column name for geographic ID in
 target_data. Default is "GEOID10".}
@@ -32,10 +32,20 @@ Default is "private_well_pct".}
 "PWELL_private_pct".}
 }
 \value{
-The target_data with an added column for private well percentage.
+A data.table with the rows and columns of \code{target_data}, in their
+original order, plus \code{output_col}. An existing \code{output_col} is replaced,
+with a message.
 }
 \description{
 Merges private well percentage data into probability or concentration datasets.
+}
+\details{
+Identifiers are matched as text, ignoring the leading zeros of numeric
+codes, so a table read back with integer identifiers (6001) still matches
+"06001". A row of \code{target_data} without a match gets \code{NA}. If \code{well_data}
+has more than one row for an identifier of \code{target_data}, the function
+stops, since the percentage would be ambiguous. A message reports how many
+records matched, and a warning is given if none did.
 }
 \examples{
 \dontrun{

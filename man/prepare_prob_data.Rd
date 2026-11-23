@@ -18,8 +18,15 @@ prepare_prob_data(
 }
 \arguments{
 \item{prob_rasters}{A named list of file paths to GeoTIFF rasters containing
-exceedance probabilities. Names should indicate thresholds (e.g.,
-\code{list(gt1 = "prob_gt1.tif", gt5 = "prob_gt5.tif", gt10 = "prob_gt10.tif")}).}
+exceedance probabilities, as fractions between 0 and 1. Names should
+indicate thresholds (e.g.,
+\code{list(gt1 = "prob_gt1.tif", gt5 = "prob_gt5.tif", gt10 = "prob_gt10.tif")}):
+each cutoff is matched to the raster whose name contains it as a whole
+number, so \code{gt1} matches a cutoff of 1 but not 10. If a cutoff matches no
+name, the first two rasters are used in order, with a warning. Rasters
+with values outside 0-1 (e.g., stored as percentages) are an error;
+values at most 1e-6 below 0 or above 1, such as the rounding noise of a
+float32 raster, are set to 0 or 1.}
 
 \item{boundaries}{An sf object containing polygon boundaries (e.g., counties)
 for spatial aggregation.}
@@ -29,7 +36,9 @@ geographic identifier. Supports any identifier format (FIPS codes, census
 tract IDs, ZIP codes, custom IDs). Default is "GEOID".}
 
 \item{pop_data}{Optional data frame with population data. Should have columns
-for geographic ID and private well population.}
+for geographic ID and private well population, with one row per unit. Its
+identifiers are matched to those of \code{boundaries} as text, ignoring the
+leading zeros of numeric codes (so 6001 matches "06001").}
 
 \item{pop_id_col}{Character. Column name in \code{pop_data} for geographic ID.
 Default is "GEOID".}
@@ -38,7 +47,9 @@ Default is "GEOID".}
 population. Default is "private_well_pop".}
 
 \item{extraction_method}{Character. Method for extracting raster values:
-"centroid" (faster) or "mean" (more accurate). Default is "mean".}
+"centroid" (faster) or "mean" (more accurate). Default is "mean". The
+centroid method uses a point on the unit's surface instead for a unit
+whose centroid lies outside it (e.g., a concave or multipart unit).}
 
 \item{cutoffs}{Numeric vector of length 2 specifying concentration
 cutoffs in ug/L for creating categories. Default is \code{c(5, 10)} for
@@ -47,8 +58,11 @@ categories: <5, 5-10, >=10.}
 \item{output_file}{Optional file path to save the resulting CSV.}
 }
 \value{
-A data.table with columns for geographic ID and multinomial
-probabilities for each exposure category.
+A data.table with one row per feature of \code{boundaries}, in the same
+order, and the columns \code{GEOID10} (the identifier from \code{id_col}) and
+\code{prob_C1}, \code{prob_C2} and \code{prob_C3} (the multinomial probabilities of the
+three exposure categories), plus \code{Wells_2010} (from \code{pop_well_col}) when
+\code{pop_data} is given.
 }
 \description{
 Extracts exposure probability estimates from GeoTIFF rasters
@@ -63,11 +77,16 @@ multinomial probabilities that sum to 1:
 \item Category 2: P(lower <= conc < upper) = P(conc > lower) - P(conc > upper)
 \item Category 3: P(conc >= upper_cutoff) = P(conc > upper_cutoff)
 }
+
+A unit outside the rasters, or on their NoData cells, gets \code{NA} for all
+three probabilities, with a warning that names it. Where P(conc > upper)
+exceeds P(conc > lower) (inconsistent rasters), the middle category is set
+to 0 and the probabilities are rescaled to sum to 1, with a warning.
 }
 \section{Required Packages}{
 
-This function requires the \code{terra} and \code{sf} packages. For the "mean"
-extraction method, \code{exactextractr} is also recommended for better accuracy.
+This function requires the \code{terra} and \code{sf} packages, and the "mean"
+extraction method also requires \code{exactextractr}.
 }
 
 \examples{

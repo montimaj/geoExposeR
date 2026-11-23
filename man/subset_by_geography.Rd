@@ -18,20 +18,30 @@ subset_by_geography(
 \item{id_col}{Character. Column name for geographic IDs. Default is "GEOID10".}
 
 \item{state_fips}{Optional character vector. Two-digit state FIPS codes to
-include. Data will be filtered to counties within these states.}
+include (a one-digit code, or a number such as 6, is zero-padded; anything
+else is an error). Data will be filtered to counties within these states.}
 
 \item{geoid_list}{Optional character vector. Specific geographic IDs to
-include.}
+include, matched ignoring the leading zeros of numeric codes.}
 
 \item{geoid_pattern}{Optional character. Regular expression pattern to match
 geographic IDs.}
 }
 \value{
-A subset of the input data matching the specified criteria.
+A subset of the input data matching the specified criteria, as a
+data.table with rows in their original order. A warning is given if no
+row matches.
 }
 \description{
 Filters prepared datasets to a specific geographic subset (state, region,
 or custom list of geographic IDs).
+}
+\details{
+Identifiers are compared as zero-padded text: a county code read back as a
+number (6001, as \code{\link[data.table:fread]{data.table::fread()}} reads "06001") is padded to five
+digits before the state codes, list and pattern are applied. The state
+filter keeps identifiers whose first two digits are one of \code{state_fips}, so
+it suits county codes and longer GEOIDs stored as text.
 }
 \examples{
 \dontrun{

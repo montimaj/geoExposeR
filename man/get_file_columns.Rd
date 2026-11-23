@@ -6,7 +6,15 @@
 \usage{
 get_file_columns(file_path)
 }
+\arguments{
+\item{file_path}{Path to the file}
+}
+\value{
+Character vector of column names
+}
 \description{
-Get Column Names from File
+Reads the header of a \code{.csv} or \code{.txt} file. The separator is detected the
+way the data loaders detect it, so a \code{.txt} file may be tab-, comma- or
+otherwise delimited.
 }
 \keyword{internal}

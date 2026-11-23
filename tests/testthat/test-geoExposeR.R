@@ -121,7 +121,8 @@ test_that("Function handles missing covariates and produces valid output", {
     "~ as.factor(", exposure_level_col, ") + ",
     "MAGE_R + smoke + (1 | MRSTATE)"
   )
-  output_dir <- "test_output"
+  # Inside temp_dir, so that the results are removed with it
+  output_dir <- file.path(temp_dir, "test_output")
 
   # Ensure the output directory exists
   if (!dir.exists(output_dir)) {
@@ -557,7 +558,7 @@ test_that("validate_inputs validates regression_formula parameter", {
       birth_data_txt = birth_file,
       model_prob_csv = prob_file,
       conc_data_csv = conc_file,
-      regression_formula = as.formula("~ x + (1 | y)")
+      regression_formula = as.formula("~ as.factor(ExposureLevel) + x + (1 | y)")
     )
   )
 
@@ -917,7 +918,9 @@ test_that("validate_inputs validates numeric parameters", {
     "conc_sd_col must contain only finite numeric values.*"
   )
 
-  # Test large conc_lognormal_sdlog (should warn)
+  # Test large conc_lognormal_sdlog (should warn). The analysis completes, so
+  # its results are written to temp_dir, not to the default output_dir in the
+  # working directory.
   dummy_conc_df$conc_sdlog <- 15.0
   data.table::fwrite(dummy_conc_df, dummy_conc_csv)
   expect_warning(
@@ -925,7 +928,8 @@ test_that("validate_inputs validates numeric parameters", {
       birth_data_txt = dummy_files$births,
       model_prob_csv = dummy_files$prob,
       conc_data_csv = dummy_conc_csv,
-      regression_formula = "~ as.factor(ExposureLevel) + (1 | MRSTATE)"
+      regression_formula = "~ as.factor(ExposureLevel) + (1 | MRSTATE)",
+      output_dir = file.path(temp_dir, "results")
     ),
     "conc_sd_col contains very large values.*"
   )
@@ -1022,7 +1026,8 @@ test_that("validate_inputs validates exposure category labels", {
     "Cannot drop all exposure categories as reference levels"
   )
 
-  # Test valid category configuration
+  # Test valid category configuration (the results are written to temp_dir,
+  # not to the default output_dir in the working directory)
   expect_no_error(
     geoExposeR:::perform_sensitivity_analysis(
       birth_data_txt = dummy_files$births,
@@ -1030,7 +1035,8 @@ test_that("validate_inputs validates exposure category labels", {
       conc_data_csv = dummy_files$conc,
       cat_label = c("Low", "Medium", "High"),
       drop_cat_label_ref = c("Low"),
-      regression_formula = "~ as.factor(ExposureLevel) + (1 | MRSTATE)"
+      regression_formula = "~ as.factor(ExposureLevel) + (1 | MRSTATE)",
+      output_dir = file.path(temp_dir, "results")
     )
   )
 
@@ -1528,7 +1534,7 @@ test_that("Function handles exposure category reference dropping edge cases", {
       drop_cat_label_ref = c("Low"),
       output_dir = tempdir()
     ),
-    "incorrect number of probabilities"
+    "cat_label must have one label per column of prob_cols"
   )
 
   unlink(temp_dir, recursive = TRUE)
@@ -3246,8 +3252,285 @@ test_that("regression_analysis handles model fitting errors", {
       regression_formula = "~ as.factor(ExposureLevel) + (1|FIPS)",
       output_dir = tempdir()
     ),
-    "Model fitting failed"
+    "Model fitting failed for BWT: in every imputed dataset"
   )
+})
+
+test_that("regression_analysis reports other model fitting errors", {
+  set.seed(12345)
+  births <- data.frame(
+    .id = rep(1:2, each = 20),
+    FIPS = "00001",  # a single group, so lmer cannot fit (1 | FIPS)
+    BWT = rnorm(40, 3400, 450),
+    ExposureLevel = factor(rep(c("<5", "5-10"), 20),
+                           levels = c("<5", "5-10", "10+"))
+  )
+
+  expect_error(
+    suppressMessages(geoExposeR:::regression_analysis(
+      births = births,
+      targets = "BWT",
+      cat_label = c("5-10", "10+"),
+      exposure_level_col = "ExposureLevel",
+      regression_formula = "~ as.factor(ExposureLevel) + (1|FIPS)",
+      output_dir = tempdir()
+    )),
+    "Model fitting failed for BWT"
+  )
+})
+
+test_that("regression_analysis skips imputed datasets with one exposure category", {
+  set.seed(2026)
+  levs <- c("<5", "5-10", "10+")
+  one_dataset <- function(id, exposure) {
+    data.frame(
+      .id = id,
+      county = rep(sprintf("%02d", 1:10), each = 6),
+      SBP = rnorm(60, 120, 10),
+      ExposureLevel = factor(exposure, levels = levs)
+    )
+  }
+  mixed <- function() sample(levs, 60, replace = TRUE)
+  out_dir <- tempfile("skip_single_")
+  dir.create(out_dir)
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+  args <- list(
+    targets = "SBP",
+    cat_label = c("5-10", "10+"),
+    exposure_level_col = "ExposureLevel",
+    regression_formula = "~ as.factor(ExposureLevel)",
+    output_dir = out_dir,
+    model_type = "fixed"
+  )
+
+  # Dataset 2 drew '<5' for every record
+  births <- rbind(
+    one_dataset(1, mixed()), one_dataset(2, rep("<5", 60)),
+    one_dataset(3, mixed())
+  )
+  expect_warning(
+    res <- suppressMessages(do.call(
+      geoExposeR:::regression_analysis, c(list(births = births), args)
+    )),
+    "1 of 3 imputed datasets were skipped"
+  )
+  # Same result as pooling datasets 1 and 3 alone
+  ref <- suppressMessages(do.call(
+    geoExposeR:::regression_analysis,
+    c(list(births = births[births$.id != 2, ]), args)
+  ))
+  expect_equal(res$SBP, ref$SBP)
+
+  # Only the records the model uses count: in dataset 2 every record outside
+  # '<5' has a missing outcome
+  births2 <- births
+  births2$ExposureLevel[births2$.id == 2] <- mixed()
+  births2$SBP[births2$.id == 2 & births2$ExposureLevel != "<5"] <- NA
+  expect_warning(
+    suppressMessages(do.call(
+      geoExposeR:::regression_analysis, c(list(births = births2), args)
+    )),
+    "1 of 3 imputed datasets were skipped"
+  )
+})
+
+test_that("regression_analysis drops the right datasets when column names clash", {
+  set.seed(2027)
+  levs <- c("<5", "5-10", "10+")
+  one_dataset <- function(exposure) {
+    data.frame(
+      SBP = rnorm(60, 120, 10),
+      ExposureLevel = factor(exposure, levels = levs),
+      # Columns named like the skip function's local variables
+      single = sample(1:2, 60, replace = TRUE),
+      ids = sample(1:3, 60, replace = TRUE),
+      keep = FALSE
+    )
+  }
+  mixed <- function() sample(levs, 60, replace = TRUE)
+  out_dir <- tempfile("skip_dt_")
+  dir.create(out_dir)
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+  args <- list(
+    targets = "SBP",
+    cat_label = c("5-10", "10+"),
+    exposure_level_col = "ExposureLevel",
+    regression_formula = "~ as.factor(ExposureLevel)",
+    output_dir = out_dir,
+    model_type = "fixed"
+  )
+  # A data.table stack, as perform_sensitivity_analysis builds it
+  stack <- list(one_dataset(mixed()), one_dataset(rep("<5", 60)),
+                one_dataset(mixed()))
+  births <- data.table::rbindlist(stack, idcol = ".id")
+
+  expect_warning(
+    res <- suppressMessages(do.call(
+      geoExposeR:::regression_analysis, c(list(births = births), args)
+    )),
+    "1 of 3 imputed datasets were skipped"
+  )
+  ref <- suppressMessages(do.call(
+    geoExposeR:::regression_analysis,
+    c(list(births = data.table::rbindlist(stack[c(1, 3)], idcol = ".id")),
+      args)
+  ))
+  expect_equal(res$SBP, ref$SBP)
+})
+
+test_that("regression_analysis checks the reference in the datasets and records it fits", {
+  set.seed(2028)
+  levs <- c("<5", "5-10", "10+")
+  one_dataset <- function(id, exposure) {
+    data.frame(
+      .id = id,
+      SBP = rnorm(60, 120, 10),
+      ExposureLevel = factor(exposure, levels = levs)
+    )
+  }
+  mixed <- function() sample(levs, 60, replace = TRUE)
+  out_dir <- tempfile("ref_check_")
+  dir.create(out_dir)
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+  run <- function(births) {
+    capture_warnings(suppressMessages(geoExposeR:::regression_analysis(
+      births = births,
+      targets = "SBP",
+      cat_label = c("5-10", "10+"),
+      exposure_level_col = "ExposureLevel",
+      regression_formula = "~ as.factor(ExposureLevel)",
+      output_dir = out_dir,
+      model_type = "fixed"
+    )))
+  }
+
+  # Dataset 2 drew '5-10' for every record: it is skipped, so it does not
+  # count as missing the reference category
+  w <- run(rbind(one_dataset(1, mixed()), one_dataset(2, rep("5-10", 60)),
+                 one_dataset(3, mixed())))
+  expect_true(any(grepl("1 of 3 imputed datasets were skipped", w)))
+  expect_false(any(grepl("reference exposure category", w)))
+
+  # In dataset 2, '<5' occurs only in records with a missing outcome, so the
+  # model fitted there uses a different baseline
+  d2 <- one_dataset(2, mixed())
+  d2$SBP[d2$ExposureLevel == "<5"] <- NA
+  w <- run(rbind(one_dataset(1, mixed()), d2, one_dataset(3, mixed())))
+  expect_true(any(grepl(paste0(
+    "For target 'SBP', the reference exposure category '<5' was drawn for ",
+    "no record the model uses in 1 of 3"
+  ), w)))
+})
+
+test_that("regression_analysis says when one imputed dataset is left", {
+  set.seed(2029)
+  levs <- c("<5", "5-10", "10+")
+  births <- rbind(
+    data.frame(.id = 1, SBP = rnorm(60, 120, 10),
+               ExposureLevel = factor(sample(levs, 60, replace = TRUE),
+                                      levels = levs)),
+    data.frame(.id = 2, SBP = rnorm(60, 120, 10),
+               ExposureLevel = factor(rep("<5", 60), levels = levs)),
+    data.frame(.id = 3, SBP = rnorm(60, 120, 10),
+               ExposureLevel = factor(rep("<5", 60), levels = levs))
+  )
+  out_dir <- tempfile("one_left_")
+  dir.create(out_dir)
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+
+  expect_warning(
+    suppressMessages(geoExposeR:::regression_analysis(
+      births = births,
+      targets = "SBP",
+      cat_label = c("5-10", "10+"),
+      exposure_level_col = "ExposureLevel",
+      regression_formula = "~ as.factor(ExposureLevel)",
+      output_dir = out_dir,
+      model_type = "fixed"
+    )),
+    "come from the one remaining dataset"
+  )
+})
+
+test_that("regression_analysis reports a missing exposure column", {
+  set.seed(2030)
+  births <- data.frame(.id = rep(1:2, each = 30), SBP = rnorm(60, 120, 10))
+
+  expect_error(
+    suppressMessages(geoExposeR:::regression_analysis(
+      births = births,
+      targets = "SBP",
+      cat_label = c("5-10", "10+"),
+      exposure_level_col = "ExposureLevel",
+      regression_formula = "~ as.factor(ExposureLevel)",
+      output_dir = tempdir(),
+      model_type = "fixed"
+    )),
+    # The real cause (the absent column) is reported, not a category count
+    "must contain the exposure column 'ExposureLevel'"
+  )
+})
+
+test_that("fixed multinomial fits drop categories absent from the records used", {
+  set.seed(2031)
+  levs <- c("<5", "5-10", "10+")
+  make <- function(id) {
+    data.frame(
+      .id = id,
+      y = factor(sample(c("a", "b", "c"), 90, replace = TRUE)),
+      ExposureLevel = factor(rep(levs, 30), levels = levs)
+    )
+  }
+  births <- rbind(make(1), make(2), make(3))
+  # In dataset 2 every '10+' record has a missing outcome
+  births$y[births$.id == 2 & births$ExposureLevel == "10+"] <- NA
+  out_dir <- tempfile("multinom_used_")
+  dir.create(out_dir)
+  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
+  run <- function(b) {
+    suppressMessages(geoExposeR:::regression_analysis(
+      births = b,
+      targets = "y",
+      cat_label = c("5-10", "10+"),
+      exposure_level_col = "ExposureLevel",
+      regression_formula = "~ as.factor(ExposureLevel)",
+      output_dir = out_dir,
+      model_type = "fixed",
+      model_family = "multinomial"
+    ))
+  }
+
+  # The 10+ term is estimable in 2 of 3 datasets, and that is reported
+  expect_warning(res <- run(births), "10\\+ \\(2 of 3\\)")
+  # Same as fitting without the records the model cannot use
+  ref <- suppressWarnings(run(births[!is.na(births$y), ]))
+  expect_equal(res$y, ref$y)
+})
+
+test_that("regression_analysis names the reference of numeric exposure codes", {
+  set.seed(2032)
+  # as.factor() sorts numeric codes numerically, so the reference is 5, not
+  # "10" (the first value in string order)
+  make <- function(id, codes) {
+    data.frame(.id = id, SBP = rnorm(60, 120, 10),
+               ExposureLevel = rep(codes, length.out = 60))
+  }
+  births <- rbind(make(1, c(5, 10, 20)), make(2, c(10, 20)),
+                  make(3, c(5, 10, 20)))
+
+  w <- capture_warnings(suppressMessages(geoExposeR:::regression_analysis(
+    births = births,
+    targets = "SBP",
+    cat_label = c("10", "20"),
+    exposure_level_col = "ExposureLevel",
+    regression_formula = "~ as.factor(ExposureLevel)",
+    output_dir = tempdir(),
+    model_type = "fixed"
+  )))
+  expect_true(any(grepl(
+    "reference exposure category '5' was drawn for no record the model uses in 1 of 3",
+    w
+  )))
 })
 
 # ==============================================================================
@@ -3351,33 +3634,185 @@ test_that("prepare_conc_data validates missing concentration column", {
   )
 })
 
-test_that("prepare_conc_data handles zero/negative concentrations", {
+test_that("prepare_conc_data keeps zeros and drops negative concentrations", {
   conc_data <- data.frame(
-    county_fips = c("06001", "06001", "06003"),
-    concentration = c(0, -1, 5.0)
+    county_fips = c("06001", "06001", "06003", "06005", "06005"),
+    concentration = c(0, -1, 5.0, 0, 4.0)
   )
 
-  result <- prepare_conc_data(
-    conc_data = conc_data,
-    id_col = "county_fips",
-    input_type = "raw"
+  expect_warning(
+    result <- suppressMessages(prepare_conc_data(
+      conc_data = conc_data,
+      id_col = "county_fips",
+      input_type = "raw"
+    )),
+    "contains 1 negative value"
   )
 
-  # Should only have 1 row (06003) since 06001 has no positive values
-  expect_equal(nrow(result), 1)
-  expect_equal(result$GEOID10, "06003")
+  # All three units are kept
+  expect_equal(nrow(result), 3)
+  # 06001 was measured only as 0 (the -1 is dropped): its mean is floored at
+  # 0.1, and its SD is half the floored mean, so sdlog stays positive
+  r1 <- result[result$GEOID10 == "06001", ]
+  expect_equal(r1$conc_meanlog, log(0.1^2 / sqrt(0.05^2 + 0.1^2)))
+  expect_equal(r1$conc_sdlog, sqrt(log(1 + 0.5^2)))
+  # 06005: the 0 counts toward the mean (2, not 4)
+  r5 <- result[result$GEOID10 == "06005", ]
+  m <- 2
+  s <- stats::sd(c(0, 4))
+  expect_equal(r5$conc_meanlog, log(m^2 / sqrt(s^2 + m^2)))
+  expect_equal(r5$conc_sdlog, sqrt(log(1 + s^2 / m^2)))
 })
 
-test_that("prepare_conc_data errors when all concentrations are non-positive", {
+test_that("prepare_conc_data errors when no concentration is zero or positive", {
   conc_data <- data.frame(
     county_fips = c("06001", "06003"),
-    concentration = c(0, -1)
+    concentration = c(NA, -1)
   )
 
   expect_error(
-    prepare_conc_data(conc_data, id_col = "county_fips", input_type = "raw"),
-    "No positive concentration values found"
+    suppressWarnings(
+      prepare_conc_data(conc_data, id_col = "county_fips", input_type = "raw")
+    ),
+    "No non-negative concentration values found"
   )
+})
+
+test_that("prepare_conc_data gives a summary mean of 0 a positive sdlog", {
+  conc_data <- data.frame(
+    county_fips = c("06001", "06003"),
+    mean_concentration = c(0, 3)
+  )
+
+  result <- suppressMessages(prepare_conc_data(
+    conc_data = conc_data,
+    id_col = "county_fips",
+    input_type = "summary"
+  ))
+
+  expect_true(all(result$conc_sdlog > 0))
+  expect_equal(
+    result$conc_meanlog[result$GEOID10 == "06001"],
+    log(0.1^2 / sqrt(0.05^2 + 0.1^2))
+  )
+})
+
+test_that("prepare_conc_data leaves out measurements without a population", {
+  conc_data <- data.frame(
+    county_fips = c("06001", "06003", "06003", "06005", "06005"),
+    concentration = c(8, 8, 9, 2, 4),
+    population_served = c(NA, 100, NA, 0, 0)
+  )
+
+  expect_warning(
+    result <- suppressMessages(prepare_conc_data(
+      conc_data = conc_data,
+      id_col = "county_fips",
+      population_col = "population_served",
+      input_type = "raw"
+    )),
+    "missing or negative for 2 measurement"
+  )
+
+  # 06001 (no usable population) and 06003 (one weighted measurement of 8)
+  # keep their measured mean of 8, with the half-mean SD, instead of the
+  # min_concentration floor
+  expected_8 <- log(8^2 / sqrt(4^2 + 8^2))
+  expect_equal(result$conc_meanlog[result$GEOID10 == "06001"], expected_8)
+  expect_equal(result$conc_meanlog[result$GEOID10 == "06003"], expected_8)
+  # 06005: its populations sum to 0, so it is averaged without weights
+  m <- 3
+  s <- stats::sd(c(2, 4))
+  expect_equal(
+    result$conc_meanlog[result$GEOID10 == "06005"],
+    log(m^2 / sqrt(s^2 + m^2))
+  )
+})
+
+test_that("prepare_conc_data gives a unit with a tiny mean the half-floor SD", {
+  conc_data <- data.frame(county_fips = "06001", concentration = 1e-10)
+
+  result <- suppressMessages(prepare_conc_data(
+    conc_data = conc_data,
+    id_col = "county_fips",
+    input_type = "raw",
+    default_sdlog = 1.0
+  ))
+
+  # The mean is floored at 0.1 before its half is taken as the SD, so sdlog
+  # does not round to 0 (which validation would reject)
+  expect_equal(result$conc_sdlog, sqrt(log(1 + 0.5^2)))
+})
+
+test_that("prepare_conc_data gives one weighted measurement the half-mean SD", {
+  # 0.1 with population 3: the weighted variance of a single value is
+  # rounding noise, not 0, so it must not be used as a spread
+  conc_data <- data.frame(
+    county_fips = c("06001", "06003", "06003"),
+    concentration = c(0.1, 2.5, 3.1),
+    population_served = c(3L, 50000L, 25000L)
+  )
+
+  result <- suppressMessages(prepare_conc_data(
+    conc_data = conc_data,
+    id_col = "county_fips",
+    population_col = "population_served",
+    input_type = "raw"
+  ))
+
+  r1 <- result[result$GEOID10 == "06001", ]
+  expect_equal(r1$conc_meanlog, log(0.1^2 / sqrt(0.05^2 + 0.1^2)))
+  expect_equal(r1$conc_sdlog, sqrt(log(1 + 0.5^2)))
+})
+
+test_that("prepare_conc_data weights safely whatever the columns are called", {
+  reference <- data.frame(
+    county_fips = c("06001", "06001", "06003", "06003"),
+    concentration = c(100000L, 50000L, 4L, 6L),
+    population_served = c(30000L, 10000L, 200L, 600L)
+  )
+  run <- function(d, conc_col, pop_col) {
+    suppressMessages(prepare_conc_data(
+      conc_data = d,
+      id_col = "county_fips",
+      concentration_col = conc_col,
+      population_col = pop_col,
+      input_type = "raw"
+    ))
+  }
+  ref <- run(reference, "concentration", "population_served")
+  # Integer columns: 100000 * 30000 would overflow integer arithmetic
+  m <- (100000 * 30000 + 50000 * 10000) / 40000
+  expect_equal(
+    ref$conc_meanlog[ref$GEOID10 == "06001"],
+    log(m^2 / sqrt(Hmisc::wtd.var(c(100000, 50000), c(30000, 10000)) + m^2))
+  )
+
+  # Column names that match the function's internal names
+  swapped <- reference
+  names(swapped) <- c("county_fips", "pop", "conc")
+  expect_equal(run(swapped, "pop", "conc"), ref)
+})
+
+test_that("prepare_conc_data counts negative populations in its warning", {
+  conc_data <- data.frame(
+    county_fips = c("06001", "06001"),
+    concentration = c(9, 3),
+    population_served = c(-5, 100)
+  )
+
+  expect_warning(
+    result <- suppressMessages(prepare_conc_data(
+      conc_data = conc_data,
+      id_col = "county_fips",
+      population_col = "population_served",
+      input_type = "raw"
+    )),
+    "missing or negative for 1 measurement"
+  )
+
+  # Only the measurement with a positive population is weighted
+  expect_equal(result$conc_meanlog, log(3^2 / sqrt(1.5^2 + 3^2)))
 })
 
 test_that("prepare_conc_data includes private well percentage when provided", {
@@ -3808,9 +4243,52 @@ test_that("validate_prepared_inputs validates correct files", {
 
   expect_true(result$valid)
   expect_equal(length(result$issues), 0)
+  # Codes with a leading zero (06001) are valid five-digit FIPS codes
+  expect_false(any(grepl("not 5 digits", result$warnings)))
 
   # Cleanup
   unlink(c(prob_file, conc_file, health_file))
+})
+
+test_that("validate_prepared_inputs flags unpadded FIPS codes and ignores outside objects", {
+  temp_dir <- tempfile("vpi_fips_")
+  dir.create(temp_dir)
+  prob_file <- file.path(temp_dir, "prob.csv")
+  health_file <- file.path(temp_dir, "health.txt")
+  data.table::fwrite(data.frame(
+    GEOID10 = c("06001", "06003"),
+    prob_C1 = c(0.7, 0.6),
+    prob_C2 = c(0.2, 0.25),
+    prob_C3 = c(0.1, 0.15)
+  ), prob_file)
+  # One FIPS code written without its leading zero
+  data.table::fwrite(
+    data.frame(FIPS = c("6001", "06003"), BWT = c(3200, 3150)),
+    health_file, sep = "\t"
+  )
+  # An unrelated conc_dt in the global environment must not stand in for the
+  # missing concentration file in the cross-file check
+  had_conc_dt <- exists("conc_dt", envir = globalenv(), inherits = FALSE)
+  if (had_conc_dt) old_conc_dt <- get("conc_dt", envir = globalenv())
+  assign("conc_dt", data.table::data.table(GEOID10 = "99999"),
+         envir = globalenv())
+  on.exit({
+    if (had_conc_dt) {
+      assign("conc_dt", old_conc_dt, envir = globalenv())
+    } else {
+      rm("conc_dt", envir = globalenv())
+    }
+    unlink(temp_dir, recursive = TRUE)
+  }, add = TRUE)
+
+  result <- suppressMessages(validate_prepared_inputs(
+    prob_file = prob_file,
+    conc_file = file.path(temp_dir, "missing_conc.csv"),
+    health_file = health_file
+  ))
+
+  expect_true(any(grepl("not 5 digits", result$warnings)))
+  expect_false(any(grepl("IDs in", result$warnings)))
 })
 
 test_that("validate_prepared_inputs detects missing columns", {
@@ -4102,7 +4580,7 @@ test_that("prepare_prob_data processes rasters with centroid method", {
   terra::writeRaster(r5, gt5_file, overwrite = TRUE)
 
   r10 <- terra::rast(nrows = 10, ncols = 10, xmin = -122, xmax = -121, ymin = 37, ymax = 38)
-  terra::values(r10) <- runif(100, 0.05, 0.2)  # Probability > 10 µg/L (should be <= gt5)
+  terra::values(r10) <- runif(100, 0.05, 0.1)  # Probability > 10 µg/L (should be <= gt5)
   terra::writeRaster(r10, gt10_file, overwrite = TRUE)
 
   # Create a simple polygon boundary
@@ -4892,9 +5370,11 @@ test_that("validate_prepared_inputs detects ID alignment issues", {
     health_file = health_file
   )
 
-  # Should have warnings about IDs only in one dataset
-  expect_true(any(grepl("IDs in probability data only", result$warnings)))
-  expect_true(any(grepl("IDs in concentration data only", result$warnings)))
+  # IDs in only one dataset are issues: perform_sensitivity_analysis() needs
+  # the same units in both exposure files
+  expect_false(result$valid)
+  expect_true(any(grepl("IDs in probability data only", result$issues)))
+  expect_true(any(grepl("IDs in concentration data only", result$issues)))
 
   unlink(c(prob_file, conc_file, health_file))
 })
@@ -5247,7 +5727,7 @@ test_that("format_ids_func handles decimal numbers as non-FIPS", {
   result <- geoExposeR:::format_ids_func(df, "id")
   
   # Decimals should be converted to character without padding
-  expect_equal(result$id, c("1.5", "2.7", "3"))
+  expect_equal(result$id, c("1.5", "2.7", "00003"))
   expect_type(result$id, "character")
 })
 
@@ -5735,7 +6215,7 @@ test_that("regression_analysis handles case with insufficient factor levels", {
   dir.create(temp_dir)
   
   # Create data where ExposureLevel has only one unique value (only reference category)
-  # This should trigger an error about contrasts
+  # Every imputed dataset has a single exposure category, so the analysis stops
   births_data <- data.frame(
     .id = rep(1:3, each = 100),  # 3 imputed datasets
     ExposureLevel = rep("<5", 300),  # Only reference category
@@ -5744,7 +6224,7 @@ test_that("regression_analysis handles case with insufficient factor levels", {
   )
   births_data$ExposureLevel <- factor(births_data$ExposureLevel, levels = c("<5", "5-10", "10+"))
   
-  # Should produce error about contrasts (only one factor level present)
+  # Should stop: no imputed dataset has more than one exposure category
   expect_error(
     geoExposeR:::regression_analysis(
       births = births_data,
@@ -7136,14 +7616,14 @@ test_that("regression_analysis warns when the reference category is absent", {
   # Factor exposure: the reference is the first level
   w <- run(make_births(c("<5", "5-10", "10+"), "<5"), c("5-10", "10+"))
   expect_true(any(grepl(
-    "reference exposure category '<5' was drawn for no record in 1 of 3", w
+    "reference exposure category '<5' was drawn for no record the model uses in 1 of 3", w
   )))
   # Character exposure: the reference is the first value in sorted order
   births_chr <- make_births(c("a", "b", "c"), "a")
   births_chr$ExposureLevel <- as.character(births_chr$ExposureLevel)
   w <- run(births_chr, c("b", "c"))
   expect_true(any(grepl(
-    "reference exposure category 'a' was drawn for no record in 1 of 3", w
+    "reference exposure category 'a' was drawn for no record the model uses in 1 of 3", w
   )))
   # No reference warning when every dataset contains the reference
   w <- run(make_births(c("a", "b", "c"), character(0)), c("b", "c"))

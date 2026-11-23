@@ -26,4 +26,16 @@ describe the same unit as row \code{i} of the other. When both tables carry
 \code{id_col}, that assumption is verified here rather than assumed: a differing
 row order is corrected, and a differing set of identifiers is an error.
 }
+\details{
+A unit may have several rows in the probability data, for example one per
+grid cell. The concentration data must then repeat that unit's row once per
+probability row, in the same order. A concentration file with one row per
+unit, as \code{\link[=prepare_conc_data]{prepare_conc_data()}} produces, therefore does not fit cell-level
+probability data; the error names the units whose row counts differ.
+
+Every unit needs rows in both tables. The error names the units missing
+from either table; a unit without a measurement needs a concentration row
+with empty measurement columns, so that it uses the modeled probabilities
+alone.
+}
 \keyword{internal}

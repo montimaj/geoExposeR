@@ -12,11 +12,19 @@
 #' 
 #' ADAPTATION NOTES:
 #' - Cutoffs are customized for nitrate: <5, 5-10, >=10 mg/L NO3-N
+#' - The health file has one record per county, so the example fits a
+#'   fixed-effects model (model_type = "fixed"); see Step 3
 #'
 #' DATA FILES:
 #'   - prob_nitrate.csv: Multinomial probabilities of nitrate concentration categories
-#'   - conc_nitrate.csv: Nitrate concentration data with lognormal parameters
-#'   - Health_nitrate.txt: Infant health data (methemoglobin levels)
+#'   - conc_nitrate.csv: Measured nitrate concentrations (raw values, converted
+#'     to lognormal parameters through conc_raw_col)
+#'   - Health_nitrate.txt: Infant health data (methemoglobin levels). Its last
+#'     record (id 1051) is in neither exposure file; see Step 4.
+#'
+#' For a participant-level nitrate cohort with known true effects (birth
+#' outcomes), see examples/run_simulated_nitrate.R and
+#' examples/simulated/README.md.
 #' 
 #' Author: Dr. Sayantan Majumdar (sayantan.majumdar@dri.edu)
 #' =============================================================================
@@ -80,12 +88,19 @@ targets <- c("methemoglobin_pct")
 conc_col <- "weighted_nitrate"
 
 # Regression formula
-# Model methemoglobin as function of nitrate level
-# Using infant_age_group as random effect (categorical variable)
+# Model methemoglobin as a function of nitrate level, adjusted for infant age
+# group. Health_nitrate.txt has one record per county, so there are no
+# repeated observations within a county and a county random intercept,
+# (1 | id), cannot be estimated. A random intercept for infant_age_group would
+# estimate a variance from only 3 groups, so the age group enters as a fixed
+# covariate of a fixed-effects model (stats::lm). With participant-level data
+# nested in counties, use model_type = "mixed" with (1 | id), as in
+# run_geoExposeR_example.R.
+model_type <- "fixed"
 exposure_level_col <- "ExposureLevel"  # This column name is used internally by geoExposeR
 regression_formula <- paste0(
   "~ as.factor(", exposure_level_col, ") + ",
-  "(1 | infant_age_group)"
+  "as.factor(infant_age_group)"
 )
 
 # Category labels for nitrate levels (matching 3 categories from cutoffs)
@@ -98,12 +113,22 @@ cat("Analysis parameters:\n")
 cat("  Nitrate cutoffs:", paste(nitrate_cutoffs, collapse = ", "), "mg/L NO3-N\n")
 cat("  Categories: <5 (safe), 5-10 (elevated), >=10 (exceeds MCL)\n")
 cat("  Target outcome: methemoglobin_pct\n")
+cat("  Model:", model_type, "effects,", regression_formula, "\n")
 cat("  Number of imputations:", ndraws, "\n\n")
 
 # ==============================================================================
 # Step 4: Run the Analysis
 # ==============================================================================
 
+# Expect one warning. Health_nitrate.txt has 51 records, and the last one
+# (id 1051, formatted as "01051") is in neither exposure file, so no exposure
+# can be imputed for it. With apply_imputation_fallback = TRUE (below), the
+# package gives that infant the most common exposure category of each imputed
+# dataset and says so in the warning; apply_imputation_fallback = FALSE would
+# drop the record instead.
+cat("Note: record 1051 of Health_nitrate.txt has no exposure data, so expect\n")
+cat("a warning that it has no imputed exposure (it is given the most common\n")
+cat("category of each imputed dataset).\n\n")
 cat("Running sensitivity analysis...\n\n")
 
 results <- perform_sensitivity_analysis(
@@ -117,7 +142,7 @@ results <- perform_sensitivity_analysis(
   
   # Concentration data configuration - auto-convert concentration to lognormal
   conc_raw_col = conc_col,
-  default_sdlog = 0.8,  # Typically lower variance for nitrate
+  default_sdlog = 0.8,  # Illustrative value (the default is 1.0)
   
   # Custom cutoffs for nitrate
   conc_cutoffs = nitrate_cutoffs,
@@ -129,12 +154,13 @@ results <- perform_sensitivity_analysis(
   # Column name mappings for nitrate data
   id_col = "id",                                    # ID column in prob/conc data
   prob_cols = c("RFCprobC1", "RFCprobC2", "RFCprobC3"),  # Probability columns
-  pop_well_col = "pub_water_pop",                   # Population column
+  pop_well_col = "pub_water_pop",                   # Population column (no effect with one row per county)
   record_id_col = "id",                             # ID column in health data
   pwell_col = "Dom_Pop_Percent",                # Private well percentage
   
   # Regression configuration
   regression_formula = regression_formula,
+  model_type = model_type,
   exposure_level_col = exposure_level_col,
   targets = targets,
   

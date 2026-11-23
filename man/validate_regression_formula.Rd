@@ -12,7 +12,7 @@ validate_regression_formula(
 }
 \arguments{
 \item{regression_formula}{Regression formula (character string or formula
-object)}
+object). \code{NULL} skips the checks; \code{\link[=validate_required_inputs]{validate_required_inputs()}} reports it.}
 
 \item{exposure_level_col}{Column name for the exposure level factor}
 
@@ -24,6 +24,12 @@ required or forbidden. Defaults to \code{"mixed"}.}
 NULL (throws error if validation fails)
 }
 \description{
-Validate Regression Formula
+A character formula must be one-sided, because \code{\link[=regression_analysis]{regression_analysis()}}
+puts each target in front of it as the response (a formula object's
+response is replaced by each target). The fixed-effects part of the
+formula, string or object, must contain the term
+\verb{as.factor(<exposure_level_col>)}, whose coefficients
+\code{\link[=regression_analysis]{regression_analysis()}} pools, and must keep the intercept: without it the
+coefficients are category means, not contrasts with the reference category.
 }
 \keyword{internal}

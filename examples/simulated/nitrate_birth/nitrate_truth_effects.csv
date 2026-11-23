@@ -1,0 +1,11 @@
+outcome,y_level,term,scale,generating_effect,population_oracle,lambda_cc_sdlog1,lambda_cc_sdlog03,lambda_all_sdlog1,lambda_all_sdlog03,note
+BWT_direct,NA,5-10,grams,-50,-52.955,0.107,0.378,0.103,0.347,direct effect (adjusted for ga_category); not an analysis in the example
+BWT_direct,NA,10+,grams,-100,-103.369,0.157,0.396,0.145,0.336,direct effect (adjusted for ga_category); not an analysis in the example
+BWT,NA,5-10,grams,-50,-73.15,0.107,0.378,0.103,0.347,generating effect is the direct effect; the total effect adds earlier delivery
+BWT,NA,10+,grams,-100,-151.616,0.157,0.396,0.145,0.336,generating effect is the direct effect; the total effect adds earlier delivery
+preterm,NA,5-10,log odds ratio,NA,0.184,0.107,0.378,0.103,0.347,derived: ga_category is not 0_term
+preterm,NA,10+,log odds ratio,NA,0.357,0.157,0.396,0.145,0.336,derived: ga_category is not 0_term
+ga_category,1_late_preterm,5-10,log odds ratio vs 0_term,0.095,0.104,0.107,0.378,0.103,0.347,generating effect is conditional on the unit random effect and covariates
+ga_category,1_late_preterm,10+,log odds ratio vs 0_term,0.14,0.146,0.157,0.396,0.145,0.336,generating effect is conditional on the unit random effect and covariates
+ga_category,2_early_preterm,5-10,log odds ratio vs 0_term,0.405,0.409,0.107,0.378,0.103,0.347,generating effect is conditional on the unit random effect and covariates
+ga_category,2_early_preterm,10+,log odds ratio vs 0_term,0.916,0.833,0.157,0.396,0.145,0.336,generating effect is conditional on the unit random effect and covariates

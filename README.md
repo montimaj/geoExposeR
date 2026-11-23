@@ -2,7 +2,7 @@
 An R package for modeling health effects of environmental exposures, with a primary focus on groundwater contaminants, based on epidemiological studies and existing concentration models.
 
 <!-- Package Info -->
-[![Version](https://img.shields.io/badge/version-1.1.1-blue.svg)](https://code.usgs.gov/envirohealth/geoExposeR)
+[![Version](https://img.shields.io/badge/version-1.2.0-blue.svg)](https://code.usgs.gov/envirohealth/geoExposeR)
 [![R](https://img.shields.io/badge/R-%E2%89%A5%204.4.0-blue.svg)](https://www.r-project.org/)
 [![License](https://img.shields.io/badge/License-CC0%201.0-blue.svg)](https://creativecommons.org/publicdomain/zero/1.0/)
 
@@ -111,7 +111,7 @@ geoExposeR directly addresses this need by packaging the complete analytical pip
 4. Configurable regression modeling—fixed-, random-, or mixed-effects structures in linear, generalized, or multinomial form—with proper clustering adjustment
 5. Result pooling via Rubin's Rules with appropriate variance estimation
 
-**While designed for drinking water arsenic exposure assessments, the underlying statistical framework is broadly applicable to other environmental contaminants** (nitrate, uranium, manganese, PFAS) and air pollutants (PM2.5, ozone) where probabilistic exposure estimates and health outcome data are available. The package includes worked examples for nitrate (infant methemoglobinemia), uranium (kidney function), and PM2.5 (respiratory outcomes), demonstrating how the framework generalizes to other contaminants and health endpoints. See the [Broader Applicability](#broader-applicability) section and example scripts for guidance on adapting the package to other domains.
+**While designed for drinking water arsenic exposure assessments, the underlying statistical framework is broadly applicable to other environmental contaminants** (nitrate, uranium, manganese, PFAS) and air pollutants (PM2.5, ozone) where probabilistic exposure estimates and health outcome data are available. The package includes worked examples for nitrate (infant methemoglobinemia), uranium (kidney function), and PM2.5 (respiratory outcomes), demonstrating how the framework generalizes to other contaminants and health endpoints, and simulated participant-level cohorts with known true effects for arsenic, nitrate, uranium, and PM2.5. See the [Broader Applicability](#broader-applicability) section and example scripts for guidance on adapting the package to other domains.
 
 By lowering technical barriers to rigorous uncertainty quantification, geoExposeR promotes reproducibility and enables wider application of state-of-the-art methods in environmental epidemiology.
 
@@ -128,7 +128,9 @@ For a detailed description of the methodology, see Majumdar and others (2026).
 >
 > Any dataset that provides **modeled probabilities** can serve as the probability input (`model_prob_csv`), and any dataset that provides **measured concentrations** can serve as the concentration input (`conc_data_csv`), regardless of the originating agency.
 >
-> **Both files must contain `id_col` and describe the same set of units.** The two tables are combined element-wise, so row *i* of one must correspond to row *i* of the other. The package verifies this: if the identifiers match but the row order differs, the concentration data is reordered to match and a message is emitted; if the two files cover different units, or repeat identifiers in a different order, an error is raised. `id_col` is a required column of both files and is checked before any data are loaded.
+> **Both files must contain `id_col` and describe the same set of units.** The two tables are combined element-wise, so row *i* of one must correspond to row *i* of the other. The package verifies this: if the identifiers match but the row order differs, the concentration data is reordered to match and a message is emitted; if the two files cover different units, or repeat identifiers in a different order, an error is raised that names the units concerned. A unit without a measurement therefore needs a row in `conc_data_csv` with empty measurement columns, so that it uses the modeled probabilities alone. `id_col` is a required column of both files and is checked before any data are loaded.
+>
+> A unit may have several rows in `model_prob_csv`, for example one per grid cell; they are averaged into one probability vector per unit, weighted by `pop_well_col`. The unit's row in `conc_data_csv` must then be repeated once per probability row, in the same order. When the two files have different numbers of rows for some identifiers, the error names them.
 
 ## Workflow
 
@@ -146,8 +148,8 @@ The figure below illustrates the complete analytical workflow implemented in geo
 |----------|----------|
 | **Data Ingestion** | Process GeoTIFF rasters, concentration measurements, health data; geographic subsetting; input validation |
 | **Exposure Modeling** | Probability/concentration data integration; population-weighted averaging; lognormal parameter estimation |
-| **Statistical Analysis** | Multiple imputation (MICE); fixed-/random-/mixed-effects regression (linear, generalized, or multinomial); Rubin's Rules pooling |
-| **Quality Assurance** | 100% test coverage; comprehensive input validation; reproducible workflows |
+| **Statistical Analysis** | Multiple imputation of exposure categories; optional MICE imputation of covariates; fixed-/random-/mixed-effects regression (linear, generalized, or multinomial); Rubin's Rules pooling |
+| **Quality Assurance** | 100% line coverage; comprehensive input validation; reproducible workflows |
 
 Existing methods from studies like _Bulka and others (2022)_ and _Lombard and others (2021)_ provide robust statistical frameworks but require complex implementation involving:
 - Integration of multiple probabilistic models (modeled probabilities and measured concentrations)
@@ -184,7 +186,7 @@ If you do not have Pandoc, you can download and install it from the official web
 if (!require("pak")) install.packages("pak")
 
 # Install geoExposeR from USGS GitLab (specific tag or branch)
-pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.1")  # Replace with desired tag or branch (e.g. @main)
+pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.2.0")  # Replace with desired tag or branch (e.g. @main)
 
 # Load the package
 library(geoExposeR)
@@ -196,7 +198,7 @@ library(geoExposeR)
 # install.packages("remotes")
 remotes::install_git(
   "https://code.usgs.gov/envirohealth/geoExposeR.git",
-  ref = "1.1.1",  # Replace with desired tag or branch (e.g. "main")
+  ref = "1.2.0",  # Replace with desired tag or branch (e.g. "main")
   build_vignettes = TRUE
 )
 ```
@@ -207,7 +209,7 @@ remotes::install_git(
 install.packages(c("pak", "testthat", "covr", "DT", "htmltools"))
 
 # Install geoExposeR from USGS GitLab (specific tag or branch)
-pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@main")  # Or use a specific tag like @1.1.1
+pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@main")  # Or use a specific tag like @1.2.0
 ```
 
 **Verify installation:**
@@ -300,7 +302,8 @@ results <- perform_sensitivity_analysis(
   model_prob_csv = "path/to/prob_data.csv",
   conc_data_csv = "path/to/conc_data.csv",
   birth_data_txt = "path/to/birth_data.txt",
-  regression_formula = "~ ExposureLevel + MAGE_R + rural + (1|FIPS)",
+  regression_formula = "~ as.factor(ExposureLevel) + MAGE_R + rural + (1|FIPS)",
+  rucc_col = "RUCC_2013",   # adds the column rural = RUCC_2013 > 3
   output_dir = "results/",
   targets = c("OEGEST", "BWT")
 )
@@ -308,6 +311,8 @@ results <- perform_sensitivity_analysis(
 # View results
 print(results)
 ```
+
+The three files use the default column names (see [Data Requirements](#data-requirements)). The formula is one-sided, because each column in `targets` is used as the response in turn; it must write the exposure as `as.factor(ExposureLevel)` and keep the intercept. Here `rural` comes from `rucc_col`, which adds it to the health data as `RUCC_2013 > 3` (`TRUE` for the nonmetro codes 4-9); drop `rural` from the formula if your data have no such column. The random intercept `(1|FIPS)` needs several health records per county; with one record per exposure unit, use `model_type = "fixed"` without random-effects terms (see [Regression Model Options](#regression-model-options)). The pooled results of each target are returned in a list and also written to `<target>_pooled_results.csv` in `output_dir`.
 
 **Using Raw Concentration Data**
 
@@ -321,17 +326,20 @@ results <- perform_sensitivity_analysis(
   conc_raw_col = "concentration",            # Column with raw values
   default_sdlog = 1.0,                      # Default sdlog value
   birth_data_txt = "path/to/birth_data.txt",
-  regression_formula = "~ ExposureLevel + MAGE_R + rural + (1|FIPS)",
+  regression_formula = "~ as.factor(ExposureLevel) + MAGE_R + rural + (1|FIPS)",
+  rucc_col = "RUCC_2013",
   output_dir = "results/",
   targets = c("OEGEST", "BWT")
 )
 ```
 
-For detailed examples with dummy data, see the [vignette](vignettes/geoExposeR-vignette.Rmd).
+Each value is converted with `meanlog = log(concentration + 0.1)` and `sdlog = default_sdlog`. This is not the conversion that `prepare_conc_data()` uses, so the two give different results for the same measurements (see Step 2.3 of the [Data Preparation Workflow](#data-preparation-workflow)).
+
+For detailed examples with dummy data, see the [vignette](vignettes/geoExposeR-vignette.Rmd); for participant-level analyses, see the [simulated cohort examples](#simulated-cohort-examples).
 
 ## Examples
 
-The package includes multiple working examples in the `examples/` folder that demonstrate different workflows for using geoExposeR.
+The package includes multiple working examples in the `examples/` folder that demonstrate different workflows for using geoExposeR. The folder is part of the source repository but not of the installed package, so run the scripts from a clone or downloaded copy of the repository.
 
 ### Available Examples
 
@@ -341,7 +349,7 @@ The package includes multiple working examples in the `examples/` folder that de
 |--------------|-------------|
 | `run_geoExposeR_example.R` | Basic example using pre-formatted CSV data |
 | `run_geoExposeR_from_geotiff.R` | Complete GeoTIFF workflow from rasters to analysis |
-| `run_geoExposeR_data_pipeline.R` | Demonstrates all data ingestion functions |
+| `run_geoExposeR_data_pipeline.R` | Demonstrates `prepare_conc_data()`, `format_health_data()`, `add_well_percentages()`, `subset_by_geography()`, and `validate_prepared_inputs()` |
 | `run_geoExposeR_model_variants.R` | Fixed-, random-, and mixed-effects models in linear, non-linear (logistic/Poisson), and multinomial variants |
 | `run_geoExposeR_fixed_multi_target.R` | Fixed-effects models over multiple targets at once, including binary categorical (character and 0/1) outcomes via logistic regression and multi-level categorical outcomes via multinomial regression |
 
@@ -355,6 +363,17 @@ These examples demonstrate how geoExposeR can be adapted for other environmental
 | `run_geoExposeR_uranium.R` | Uranium | Kidney function (eGFR) | Groundwater uranium nephrotoxicity |
 | `run_geoExposeR_pm25.R` | PM2.5 | Respiratory function (FEV1) | Air quality effects on lung function |
 
+#### Simulated Cohort Examples
+
+These examples run geoExposeR on simulated participant-level cohorts with known true effects. Each cohort keys its exposure files by participant ID (modeled probabilities, and a measured value that is sometimes missing), nests the participants in synthetic geographic units, and has covariates with missing values. Each script compares a complete-case analysis with the package default for missing measurements (the modeled probabilities alone); fits continuous (`lmer`), binary (`glmer`), and multi-category (mixed-effects multinomial, `mblogit`) outcomes with a random intercept for the unit; imputes covariates with MICE; and prints the pooled estimates next to the true effects, explaining the attenuation to expect. See [`examples/simulated/README.md`](examples/simulated/README.md) for the datasets, how they were generated, and run times.
+
+| Example File | Data Folder | Exposure | Health Outcomes |
+|--------------|-------------|----------|-----------------|
+| `run_simulated_arsenic.R` | `simulated/arsenic_bp/` | Arsenic in drinking water: domestic-well model and public-supply measurements | Systolic and diastolic blood pressure, hypertension, blood pressure stage (4 levels) |
+| `run_simulated_nitrate.R` | `simulated/nitrate_birth/` | Nitrate in tap water; some mothers move during pregnancy | Birth weight, preterm birth, gestational-age category (3 levels) |
+| `run_simulated_uranium.R` | `simulated/uranium_kidney/` | Uranium in drinking water, with many measured zeros (non-detects) | eGFR, chronic kidney disease, GFR category (3 levels) |
+| `run_simulated_pm25.R` | `simulated/pm25_lung/` | Annual mean PM2.5: model surface and nearest monitor | FEV1 % predicted, asthma, FEV1 severity (3 levels) |
+
 ### Running the Examples
 
 ```bash
@@ -367,7 +386,7 @@ Rscript examples/run_geoExposeR_example.R
 # GeoTIFF workflow example
 Rscript examples/run_geoExposeR_from_geotiff.R
 
-# Data pipeline example (all ingestion functions)
+# Data pipeline example (ingestion functions other than prepare_prob_data())
 Rscript examples/run_geoExposeR_data_pipeline.R
 
 # Model variants (fixed/random/mixed, linear and non-linear)
@@ -380,6 +399,12 @@ Rscript examples/run_geoExposeR_fixed_multi_target.R
 Rscript examples/run_geoExposeR_nitrate.R
 Rscript examples/run_geoExposeR_uranium.R
 Rscript examples/run_geoExposeR_pm25.R
+
+# Simulated participant-level cohorts with known true effects
+Rscript examples/run_simulated_arsenic.R
+Rscript examples/run_simulated_nitrate.R
+Rscript examples/run_simulated_uranium.R
+Rscript examples/run_simulated_pm25.R
 ```
 
 Or in R/RStudio:
@@ -400,6 +425,9 @@ source("examples/run_geoExposeR_data_pipeline.R")
 source("examples/run_geoExposeR_nitrate.R")
 source("examples/run_geoExposeR_uranium.R")
 source("examples/run_geoExposeR_pm25.R")
+
+# Run a simulated cohort example
+source("examples/run_simulated_arsenic.R")
 ```
 
 ### Example Data Files
@@ -421,13 +449,17 @@ The examples use data files from the `examples/input_data/` folder:
 |------|-------------|
 | `prob_nitrate.csv` | Modeled nitrate probability data for infant health example (50 rows) |
 | `conc_nitrate.csv` | Measured nitrate concentration data (50 rows) |
-| `Health_nitrate.txt` | Infant methemoglobin and birth weight data (50 rows) |
+| `Health_nitrate.txt` | Infant methemoglobin and birth weight data (51 rows; record 1051 is absent from the exposure files, so each run warns that it has no imputed exposure) |
 | `prob_uranium.csv` | Modeled uranium probability data for kidney function example (50 rows) |
 | `conc_uranium.csv` | Measured uranium concentration data (50 rows) |
 | `Health_uranium.txt` | Kidney function (eGFR) and demographic data (50 rows) |
 | `prob_pm25.csv` | Modeled PM2.5 probability estimates (50 rows) |
 | `conc_pm25.csv` | Measured PM2.5 concentration data (50 rows) |
 | `Health_pm25.txt` | Respiratory function (FEV1) and smoking data (50 rows) |
+
+#### Simulated Cohort Data
+
+Each simulated cohort is in its own folder under `examples/simulated/`, with the script that generated it and a README that describes every column and generating parameter (see [`examples/simulated/README.md`](examples/simulated/README.md)).
 
 > **⚠️ Note on Example Data:** All example data files are **simulated dummy data** created for demonstration and testing purposes only. The county-level exposure files contain 50 synthetic counties, and the health file contains ~400 synthetic individual-level records nested within those counties (multiple participants per county, which makes a geographic random intercept `(1 | id)` identifiable). They have realistic column structures but randomly generated values. The actual research data cannot be shared publicly due to data use agreements and privacy restrictions. The dummy data preserves the structure and format of the real data to allow users to understand the workflow and test the package functionality.
 
@@ -436,7 +468,7 @@ The examples use data files from the `examples/input_data/` folder:
 Demonstrates the standard analysis workflow using pre-formatted CSV data:
 
 1. **Data Loading**: Using custom column names to work with original data formats
-2. **Concentration Data Preprocessing**: Converting raw concentrations to lognormal parameters
+2. **Automatic Lognormal Conversion**: Converting raw concentrations to lognormal parameters with `conc_raw_col`
 3. **Custom Column Mapping**: Specifying non-standard column names via function parameters
 4. **Sensitivity Analysis**: Running multiple imputation with mixed-effects regression
 5. **Result Interpretation**: Understanding the pooled estimates and confidence intervals
@@ -453,23 +485,25 @@ Demonstrates processing raw GeoTIFF raster data through the complete analysis pi
 6. **Validating Inputs**: Using `validate_prepared_inputs()` for quality control
 7. **Running Analysis**: Executing the full sensitivity analysis
 
+It starts from the same data as Example 1, but its estimates differ: `prepare_conc_data()` and `conc_raw_col` build different lognormal distributions from the same measurement (see Step 2.3 of the [Data Preparation Workflow](#data-preparation-workflow)).
+
 ### Example 3: Data Pipeline Demo (`run_geoExposeR_data_pipeline.R`)
 
-Comprehensively demonstrates all data ingestion functions:
+Demonstrates the data ingestion functions other than `prepare_prob_data()` (shown in Example 2):
 
 - `prepare_conc_data()`: Raw vs. summary concentration input types, population weighting
 - `format_health_data()`: Identifier formatting, multiple outcome support
-- `add_well_percentages()`: Merging private well population data
+- `add_well_percentages()`: Merging private-well percentages by identifier
 - `subset_by_geography()`: Filtering by state FIPS codes or GEOID lists
 - `validate_prepared_inputs()`: Input file validation
 
 ### Key Features Shown
 
-- Using `id_col`, `prob_cols`, `pop_well_col` for probability data mapping
-- Using `conc_mean_col`, `conc_sd_col`, `pwell_col` for concentration data mapping
+- Using `id_col`, `prob_cols`, `pop_well_col` for probability data mapping (`pop_well_col` only weights rows that share an identifier, so it has no effect in the county-level examples, which have one row per county)
+- Using `conc_raw_col` (automatic conversion), or `conc_mean_col` and `conc_sd_col`, with `pwell_col` for concentration data mapping
 - Using `record_id_col`, `exposure_level_col` for health data mapping
 - Setting appropriate `conc_cutoffs` for concentration categorization
-- Configuring MICE imputation parameters (`mice_m`, `mice_maxit`, `mice_method`)
+- Imputing missing covariates with MICE (`impute_vars`, `mice_covs`, `mice_method`) and comparing a complete-case analysis with the package default for missing measurements (simulated cohort examples)
 - Processing GeoTIFF rasters with `terra` and `sf` packages
 - Geographic subsetting by state or custom GEOID lists
 
@@ -481,7 +515,7 @@ geoExposeR/
 │   ├── geoExposeR.R                    # Main exported function
 │   ├── data-loading.R                  # Data loading and processing
 │   ├── data-ingestion.R                # Raw data preparation (GeoTIFF, concentration, health)
-│   ├── imputation.R                    # Multiple imputation functions
+│   ├── imputation.R                    # Exposure draws and MICE covariate imputation
 │   ├── regression.R                    # Regression analysis and pooling
 │   └── utils.R                         # Validation and utility functions
 ├── man/                                # Generated documentation (.Rd files)
@@ -497,6 +531,17 @@ geoExposeR/
 │   ├── run_geoExposeR_nitrate.R        # Nitrate exposure example
 │   ├── run_geoExposeR_uranium.R        # Uranium exposure example
 │   ├── run_geoExposeR_pm25.R           # PM2.5 air quality example
+│   ├── run_simulated_arsenic.R         # Simulated cohort: arsenic and blood pressure
+│   ├── run_simulated_nitrate.R         # Simulated cohort: nitrate and birth outcomes
+│   ├── run_simulated_uranium.R         # Simulated cohort: uranium and kidney function
+│   ├── run_simulated_pm25.R            # Simulated cohort: PM2.5 and lung function
+│   ├── simulated/                      # Simulated cohort data (all simulated*)
+│   │   ├── README.md                   # Overview of the four simulated datasets
+│   │   ├── sim_helpers.R               # Shared simulation and analysis helpers
+│   │   ├── arsenic_bp/                 # Data, generator script and README of each dataset
+│   │   ├── nitrate_birth/
+│   │   ├── uranium_kidney/
+│   │   └── pm25_lung/
 │   ├── input_data/                     # Example input data files (all dummy data*)
 │   │   ├── README.md                   # Column-by-column description of the example data
 │   │   ├── generate_demographics.R     # Reproducible generator for Demographics_dom.txt
@@ -517,7 +562,12 @@ geoExposeR/
 │   └── generate_workflow_figure.R      # Draws man/figures/workflow.png
 ├── tests/
 │   ├── testthat/
-│   │   └── test-geoExposeR.R           # Test suite (616 expectations in 231 tests)
+│   │   ├── test-geoExposeR.R           # Main test suite (651 expectations in 246 tests)
+│   │   ├── test-data-ingestion.R       # Data-ingestion functions
+│   │   ├── test-data-loading.R         # Loading and combining the input files
+│   │   ├── test-imputation.R           # Exposure and covariate imputation
+│   │   ├── test-regression.R           # Model fitting and pooling
+│   │   └── test-validation.R           # Input validation and identifier formatting
 │   └── testthat.R                      # Test runner
 ├── vignettes/
 │   └── geoExposeR-vignette.Rmd         # Package tutorial and examples
@@ -545,7 +595,7 @@ The package uses a **modular architecture** with functionality organized across 
 - **`geoExposeR.R`**: Main exported function `perform_sensitivity_analysis()`
 - **`data-loading.R`**: Data loading and probability matrix processing
 - **`data-ingestion.R`**: Functions to prepare data from raw sources (GeoTIFFs, concentration measurements, health data)
-- **`imputation.R`**: Multiple imputation using MICE framework
+- **`imputation.R`**: Exposure imputation (each unit's category is drawn from its probability vector) and optional MICE imputation of covariates
 - **`regression.R`**: Fixed-, random-, and mixed-effects regression (linear, generalized, or multinomial) and Rubin's Rules pooling
 - **`utils.R`**: Input validation and utility functions
 
@@ -557,9 +607,10 @@ This approach provides several advantages:
 
 ### Testing Infrastructure
 
-The package includes comprehensive testing with 100% code coverage:
+The package includes comprehensive testing with 100% line coverage:
 
-- **`tests/testthat/test-geoExposeR.R`**: Main test suite with 616 expectations in 231 tests (includes helper functions)
+- **`tests/testthat/test-geoExposeR.R`**: Main test suite with 651 expectations in 246 tests (includes helper functions)
+- **`tests/testthat/test-data-ingestion.R`, `test-data-loading.R`, `test-imputation.R`, `test-regression.R`, `test-validation.R`**: Tests for each module, including the 1.2.0 fixes (540 expectations in 143 tests, for 1191 expectations in 389 tests in all)
 - **`tests/testthat.R`**: Standard R package test runner
 - **`.gitlab-ci.yml`**: GitLab CI/CD pipeline with automated testing and coverage reporting
 
@@ -577,11 +628,12 @@ While users primarily interact with `perform_sensitivity_analysis()`, the packag
 
 **Multiple Imputation (`imputation.R`):**
 - `impute_exposure()`: Creates multiple imputed datasets with exposure levels
-- `impute_additional_variables()`: Imputes missing covariates using MICE
-- `validate_imputed_datasets()`: Validates imputation results
+- `impute_additional_variables()`: Imputes missing covariates (numeric, logical, or text) using MICE
+- `validate_imputed_datasets()`: Checks each imputed dataset for the exposure column, records, missing exposures, and valid labels
 
 **Regression Analysis (`regression.R`):**
 - `regression_analysis()`: Fits the selected regression model (fixed/random/mixed effects; linear, generalized, or multinomial) on imputed data
+- `drop_single_category_datasets()`: Skips, with a warning, imputed datasets in which the records the model uses fall in fewer than two exposure categories
 - `pool_estimates_by_term()`: Pools regression estimates using Rubin's Rules
 - `pool_single_estimate()`: Applies Rubin's Rules to individual parameters
 
@@ -595,7 +647,7 @@ While users primarily interact with `perform_sensitivity_analysis()`, the packag
 
 **Utilities (`utils.R`):**
 - `validate_all_inputs()`: Input validation and error checking
-- `format_ids_func()`: Smart identifier formatting with automatic type detection (zero-pads numeric FIPS codes, preserves alphanumeric IDs)
+- `format_ids_func()`: Smart identifier formatting, one value at a time (zero-pads whole numbers from 1 to 99999 to 5 digits, writes other numbers in full, keeps `NA` as `NA`, and leaves text identifiers unchanged)
 - Additional helper functions for data validation and formatting
 
 ## Core Functions
@@ -604,15 +656,24 @@ While users primarily interact with `perform_sensitivity_analysis()`, the packag
 
 **`perform_sensitivity_analysis()`**: This is the main exported function of the package. It orchestrates the entire workflow from data loading through final analysis:
 
-1. **Data Loading**: Loads and processes modeled probability data, measured concentration parameters, and birth/health outcome data
+1. **Data Loading**: Checks the arguments and input files before any data are loaded (see [Input Validation](#input-validation)), then loads and processes modeled probability data, measured concentration parameters, and birth/health outcome data
 2. **Probability Integration**: Combines probability and concentration models using weighted averages based on private well usage
 3. **Multiple Imputation**: Creates multiple datasets with probabilistically assigned exposure levels
-4. **Covariate Imputation**: Optionally imputes missing values in additional covariates using MICE
-5. **Statistical Analysis**: Fits regression models to assess exposure-outcome relationships, with selectable fixed-, random-, or mixed-effects structures in linear or non-linear (generalized) variants (see [Regression Model Options](#regression-model-options))
+4. **Covariate Imputation**: Optionally imputes missing values in additional covariates using MICE (see [Covariate Imputation](#covariate-imputation))
+5. **Statistical Analysis**: Fits regression models to assess exposure-outcome relationships, with selectable fixed-, random-, or mixed-effects structures in linear, non-linear (generalized), or multinomial variants (see [Regression Model Options](#regression-model-options))
 6. **Results Pooling**: Applies Rubin's Rules to pool results across imputed datasets
 7. **Output Generation**: Saves results and returns structured analysis output
 
 The function is designed to handle the complex statistical methodology while providing a simple, user-friendly interface that requires minimal statistical programming expertise.
+
+#### Covariate Imputation
+
+Each variable in `impute_vars` is imputed in every exposure draw by one `mice::mice()` call, with the `mice_covs` columns of the health data as predictors. Numeric, logical, and text covariates can be imputed; text columns are imputed as factors and written back as text. Two limits follow from how mice is called:
+
+- Only the first completed dataset of each call is used, so covariates are imputed once per exposure draw. `mice_m` values above 1 add run time but no imputations.
+- mice is reseeded with `seed` on every call. Unless the data passed to mice differ between draws, every draw gets the same imputed values, and the uncertainty of the covariate imputation is not propagated. Listing the exposure column (`ExposureLevel`), which differs between draws, in `mice_covs` gives each draw its own imputations; the simulated cohort examples list it together with the outcome.
+
+Give `mice_covs` explicitly (its default is `"pm"`): names that are not columns of the health data are ignored, and a variable is not imputed, with a warning, when none of them is present. The exposure and the outcomes are predictors only if they are listed. A warning also reports values that mice leaves missing, for example when it drops a variable whose observed values are all the same. `mice_method` must be one of `"pmm"` (the default), `"logreg"`, `"polyreg"`, `"polr"`, `"mean"`, `"norm"`, `"norm.nob"`, `"norm.boot"`, or `"norm.predict"`.
 
 ### Regression Model Options
 
@@ -630,7 +691,7 @@ The function is designed to handle the complex statistical methodology while pro
 
 - `NULL` (default): a **linear** model (Gaussian / identity link), for continuous outcomes.
 - A family name (`"binomial"`, `"poisson"`, ...), a `family` object (e.g. `poisson()`), or a family-generating function: a **non-linear** generalized model, for binary, count, or other outcomes.
-- `"multinomial"`: a **multinomial logistic** model for multi-level categorical outcomes (3+ categories). Fixed-effects fits use `nnet::multinom()`; random- and mixed-effects fits use `mclogit::mblogit()`.
+- `"multinomial"`: a **multinomial logistic** model for multi-level categorical outcomes (3+ categories). Fixed-effects fits use `nnet::multinom()`; random- and mixed-effects fits use `mclogit::mblogit()`, which receives the random-effects terms of the formula as written: nested grouping such as `(1 | state/county)` works, but mblogit rejects an interaction grouping such as `(1 | state:county)`.
 
 The combination selects the fitting engine automatically:
 
@@ -640,7 +701,15 @@ The combination selects the fitting engine automatically:
 | `"random"` | `lme4::lmer()` | `lme4::glmer()` | `mclogit::mblogit()` |
 | `"mixed"` | `lme4::lmer()` | `lme4::glmer()` | `mclogit::mblogit()` |
 
-Regardless of engine, coefficients are extracted for the exposure terms and pooled across imputed datasets using Rubin's Rules, with Rubin's degrees of freedom capped at the model's residual degrees of freedom (multinomial models, which have no residual degrees of freedom, use Rubin's value). Warnings report any exposure term that could be estimated in fewer than all imputed datasets (for example, a category drawn for no record), any imputed dataset in which the reference category was drawn for no record (its coefficients would then use a different baseline), and health records that received no imputed exposure. For non-linear models the pooled estimate `q.mi` is on the link scale (e.g. a log-odds ratio for `"binomial"`; `exp(q.mi)` gives the odds ratio). Multinomial results include an extra **`y.level`** column identifying the outcome category (relative to the reference level) that each pooled estimate refers to.
+Regardless of engine, coefficients are extracted for the exposure terms and pooled across imputed datasets using Rubin's Rules, with Rubin's degrees of freedom capped at the model's residual degrees of freedom (multinomial models, which have no residual degrees of freedom, use Rubin's value). Warnings report:
+
+- any exposure term that could be estimated in fewer than all imputed datasets (for example, a category drawn for no record); it is pooled over the datasets that estimate it, and left out of the results if none does;
+- any imputed dataset in which no record the model uses has the reference category (its coefficients would then use a different baseline);
+- any imputed dataset skipped because the records the model uses fall in fewer than two exposure categories (no exposure contrast can be estimated there, so the terms are pooled over the other datasets; the analysis stops if every dataset is affected);
+- any target for which no exposure term was found (its element of the returned list is `NULL`);
+- health records that received no imputed exposure, with up to five of their identifiers for each cause (the analysis stops if no record can receive one).
+
+For non-linear models the pooled estimate `q.mi` is on the link scale (e.g. a log-odds ratio for `"binomial"`; `exp(q.mi)` gives the odds ratio). Multinomial results include an extra **`y.level`** column identifying the outcome category (relative to the reference level) that each pooled estimate refers to. Each target's table is also written, as returned, to `<target>_pooled_results.csv` in `output_dir`. The `lme4` fits use `calc.derivs = FALSE`, so lme4's gradient and Hessian convergence checks, and their warnings, are skipped; singular-fit messages are still shown.
 
 ```r
 # Linear fixed-effects model (ordinary least squares)
@@ -690,8 +759,8 @@ See `examples/run_geoExposeR_model_variants.R` for a runnable demonstration of t
 A single `perform_sensitivity_analysis()` call applies one `model_family` to every target it is given, so outcomes of different types are best grouped into separate calls:
 
 - **Continuous outcomes** use a linear model (`model_family = NULL`).
-- **Binary categorical outcomes** use a logistic model (`model_family = "binomial"`). They may be supplied as a 0/1 indicator or as a two-level categorical column — a character outcome such as `"high"`/`"normal"` (as read from a text file) is automatically coerced to a factor before fitting, with the first level treated as the reference.
-- **Multi-level categorical outcomes** (3+ categories) use a multinomial model (`model_family = "multinomial"`). Character columns are coerced to factors automatically, and the pooled results gain a `y.level` column for the outcome category.
+- **Binary categorical outcomes** use a logistic model (`model_family = "binomial"`). They may be supplied as a 0/1 indicator or as a two-level categorical column — a character outcome such as `"high"`/`"normal"` (as read from a text file) is automatically coerced to a factor before fitting, with the first level treated as the reference. The levels are sorted alphabetically, so for `"high"`/`"normal"` the reference is `"high"` and `q.mi` is the log-odds of `"normal"`: the opposite sign of a 0/1 indicator with 1 for high. Use 0/1 coding, or labels that sort the intended reference first. Character targets of `"quasibinomial"` models are converted the same way. A binomial target with more than two categories among the records the model uses stops the analysis with an error: recode it to two categories, or use `model_family = "multinomial"`.
+- **Multi-level categorical outcomes** (3+ categories) use a multinomial model (`model_family = "multinomial"`). Any outcome that is not a factor (character, integer, or logical codes) is converted to one, and the pooled results gain a `y.level` column for the outcome category. The reference is again the first level in sorted order: for `"normal"`/`"elevated"`/`"stage2"` it is `"elevated"`, so prefix the labels (`"0_normal"`, `"1_elevated"`, `"2_stage2"`) to make `"normal"` the reference.
 
 ```r
 # Continuous outcomes -> linear fixed effects
@@ -702,13 +771,13 @@ continuous <- perform_sensitivity_analysis(
 
 # Binary categorical outcomes -> logistic fixed effects
 binary <- perform_sensitivity_analysis(
-  ..., targets = c("preterm", "bp_category"),   # 0/1 or "high"/"normal"
+  ..., targets = c("preterm", "bp_category"),   # 0/1 or "0_normal"/"1_high"
   model_type = "fixed", model_family = "binomial"
 )
 
 # Multi-level categorical outcome -> multinomial fixed effects
 multilevel <- perform_sensitivity_analysis(
-  ..., targets = "bp_stage",   # e.g. "normal"/"elevated"/"stage2"
+  ..., targets = "bp_stage",   # e.g. "0_normal"/"1_elevated"/"2_stage2"
   model_type = "fixed", model_family = "multinomial"
 )
 
@@ -740,6 +809,8 @@ prob_data <- prepare_prob_data(
 )
 ```
 
+`prob_rasters` must be a named list of file paths, not `terra` raster objects; the names give the thresholds (see Step 1.2 of the [Data Preparation Workflow](#data-preparation-workflow)).
+
 **`prepare_conc_data()`**: Processes concentration measurements and converts to lognormal parameters.
 
 ```r
@@ -765,6 +836,22 @@ health_data <- format_health_data(
 )
 ```
 
+Identifiers made only of digits are zero-padded to `geoid_digits` (5 by default; 11 for census tracts), other identifiers (such as `"P001"`) are kept unchanged, and missing identifiers stay `NA`. The result is always written to a column named `FIPS`.
+
+**`add_well_percentages()`**: Merges private-well percentages into probability or concentration data.
+
+```r
+conc_with_wells <- add_well_percentages(
+  target_data = conc_data,
+  well_data = census_wells,          # one row per unit
+  target_id_col = "GEOID10",
+  well_id_col = "GEOID",
+  well_pct_col = "private_well_pct"  # percentages (0-100), copied to PWELL_private_pct
+)
+```
+
+Identifiers are matched as text, ignoring leading zeros, so a table read back with integer identifiers (6001) still matches `"06001"`. The rows keep their order, an existing `PWELL_private_pct` column is replaced, and repeated identifiers in `well_data` are an error.
+
 **`subset_by_geography()`**: Filters data to specific states or regions.
 
 ```r
@@ -781,6 +868,8 @@ selected <- subset_by_geography(
 )
 ```
 
+`state_fips` takes one- or two-digit state codes. Identifiers read back as numbers (6001 for `"06001"`) are zero-padded before filtering, and a warning is given when no record matches.
+
 **`validate_prepared_inputs()`**: Validates all prepared input files before analysis.
 
 ```r
@@ -794,6 +883,8 @@ if (validation$valid) {
   message("All files ready for analysis!")
 }
 ```
+
+Issues (which make `valid` `FALSE`) include missing files; a missing identifier, probability or `conc_meanlog` column; probability, `conc_meanlog`, `conc_sdlog` or `PWELL_private_pct` columns that are not numeric (such as text like `"<1"`); empty probability columns; probabilities outside 0-1; sdlog values that are not positive; `PWELL_private_pct` values outside 0-100; and identifiers present in only one of the exposure files. `perform_sensitivity_analysis()` needs the same units in both, so a unit without a measurement needs a concentration row with empty `conc_meanlog` and `conc_sdlog`, as `prepare_conc_data()` writes it. Warnings include rows with missing probabilities or sums other than 1, `PWELL_private_pct` values that all lie between 0 and 1 (fractions rather than percentages), meanlog values outside -5 to 10, health records without an identifier or with identifiers that are not 5 characters long, and problems reported while reading the health file, whose separator (tab, comma or other) is detected. The `fix_issues` argument is reserved for future use and has no effect; `TRUE` gives a warning.
 
 ## Broader Applicability
 
@@ -815,7 +906,7 @@ The package parameters map naturally to **any two probability/concentration data
 |-------------------|-----------------|-----------------|---------------|
 | `model_prob_csv` | Machine learning predictions | Nitrate model predictions | Satellite/hybrid estimates |
 | `conc_data_csv` | Public water monitoring data | PWS nitrate measurements | Ground monitor data |
-| `conc_cutoffs` | `c(5, 10)` µg/L | `c(5, 10)` mg/L NO₃-N | `c(9, 35)` µg/m³ |
+| `conc_cutoffs` | `c(5, 10)` µg/L | `c(5, 10)` mg/L NO₃-N | `c(9, 12)` µg/m³ (annual mean) |
 | Health outcome | Birth weight, SBP | Methemoglobin levels | FEV1 % predicted |
 
 ### Example: Adapting for Nitrate
@@ -853,27 +944,34 @@ results <- perform_sensitivity_analysis(
   conc_data_csv = "pm25_ground_monitors.csv",
   birth_data_txt = "respiratory_health_data.txt",
   
-  # PM2.5-specific cutoffs (µg/m³)
-  # <9 (meets EPA annual standard), 9-35 (moderate), >=35 (exceeds 24-hr standard)
-  conc_cutoffs = c(9, 35),
+  # PM2.5-specific cutoffs for annual means (µg/m³)
+  # <9 (meets the 2024 EPA annual standard), 9-12 (meets the former 2012
+  # annual standard of 12), >=12 (exceeds it). The 24-hour standard (35) is
+  # for daily concentrations, not annual means.
+  conc_cutoffs = c(9, 12),
+  cat_label = c("<9", "9-12", "12+"),   # one label per category
+  drop_cat_label_ref = "<9",
   
   conc_raw_col = "pm25_annual_mean",
   default_sdlog = 0.5,
   
-  regression_formula = "~ as.factor(ExposureLevel) + age + (1|smoking_status)",
+  # Smoking status (3 levels) as a fixed effect; county random intercept
+  regression_formula = "~ as.factor(ExposureLevel) + age + as.factor(smoking_status) + (1|county)",
   targets = c("FEV1_pct_predicted")
 )
 ```
+
+Adjust for a variable with only a few levels, such as smoking status, with a fixed effect: a random intercept over two or three groups is poorly estimated, and lme4 often reports a singular fit.
 
 ### Key Adaptation Steps
 
 1. **Prepare probability data** as multinomial probabilities across concentration categories (`model_prob_csv`)
 2. **Prepare concentration data** with raw measurements or lognormal parameters (`conc_data_csv`)
-3. **Set appropriate cutoffs** via `conc_cutoffs` parameter based on health-relevant thresholds
+3. **Set appropriate cutoffs** via `conc_cutoffs` parameter based on health-relevant thresholds, with one `cat_label` per category. With `conc_cutoffs = NULL`, fixed arsenic cutoffs in µg/L are used (`c(5, 10)` for three categories), so give the cutoffs for any other contaminant or unit
 4. **Adjust regression formula** for your health outcome and covariates
 5. **Run the analysis** — the statistical methodology remains identical
 
-See the `examples/` folder for complete working examples demonstrating nitrate, uranium, and PM2.5 analyses.
+See the `examples/` folder for complete working examples demonstrating nitrate, uranium, and PM2.5 analyses, including the [simulated cohort examples](#simulated-cohort-examples).
 
 ## Key Features
 
@@ -884,7 +982,8 @@ See the `examples/` folder for complete working examples demonstrating nitrate, 
 - ✅ **Fixed / random / mixed effects**: Selectable effects structure via `model_type`, in linear or non-linear (generalized) variants via `model_family` (`lm`/`glm`/`lmer`/`glmer`)
 - ✅ **Categorical outcomes**: Binary outcomes via logistic regression and multi-level outcomes via multinomial regression (`model_family = "multinomial"`; `nnet::multinom` for fixed effects, `mclogit::mblogit` for random/mixed effects)
 - ✅ **Robust statistics**: Implements Rubin's Rules for proper inference pooling
-- ✅ **Missing data handling**: Optional MICE imputation for covariates
+- ✅ **Missing data handling**: Optional MICE imputation of covariates (numeric, logical, or text); units without a measurement use the modeled probabilities alone
+- ✅ **Early input checks**: The formula, category labels, columns, and value ranges are checked before any data are loaded, with messages that name the argument or column
 
 ### Data Ingestion & Preparation
 - ✅ **GeoTIFF processing**: Extract probabilities from raster data (`prepare_prob_data()`)
@@ -900,7 +999,7 @@ See the `examples/` folder for complete working examples demonstrating nitrate, 
 - ✅ **Population weighting**: Weight exposures by private vs. public well usage
 
 ### Quality & Reproducibility
-- ✅ **Extensive testing**: 100% code coverage with 616 expectations in 231 automated tests
+- ✅ **Extensive testing**: 100% line coverage with 1191 expectations in 389 automated tests
 - ✅ **Reproducible results**: Seed control and comprehensive output saving
 - ✅ **CI/CD pipeline**: Automated testing and coverage analysis on Linux (GitLab CI, rocker/geospatial container)
 - ✅ **Documentation**: Complete pkgdown website with examples and vignettes
@@ -911,11 +1010,9 @@ See the `examples/` folder for complete working examples demonstrating nitrate, 
 📖 **Complete documentation website**: https://envirohealth.code-pages.usgs.gov/geoExposeR/
 
 The documentation website includes:
-- **Function Reference**: Detailed documentation for all package functions
-- **Vignettes**: Step-by-step tutorials with working examples
-- **Getting Started Guide**: Quick introduction to package usage
-- **Methodology**: Statistical background and implementation details
-- **FAQ**: Common questions and troubleshooting
+- **Function Reference**: Detailed documentation for the exported functions
+- **Getting Started**: The package vignette, a step-by-step tutorial with the conceptual framework, data requirements, and a complete walkthrough
+- **Changelog**: The release notes (`NEWS.md`)
 
 ### Local Documentation
 ```r
@@ -934,20 +1031,21 @@ browseVignettes("geoExposeR")
 The package requires three input files:
 
 1. **Modeled Probability Data** (`model_prob_csv`): CSV with concentration category probabilities and geographic/participant identifiers
-2. **Measured Concentration Data** (`conc_data_csv`): CSV with lognormal distribution parameters
-3. **Health Outcome Data** (`birth_data_txt`): Text file with health outcomes and matching identifiers
+2. **Measured Concentration Data** (`conc_data_csv`): CSV with lognormal distribution parameters, or raw concentrations (`conc_raw_col`), and the private-well percentage
+3. **Health Outcome Data** (`birth_data_txt`): Delimited text file (`.txt` or `.csv`) with health outcomes and matching identifiers
 
 **Flexible Identifier Support:** The package works with any identifier format—FIPS codes, census tract IDs, ZIP codes, or participant-specific IDs. The only requirement is that identifiers match between your datasets.
 
-**Smart ID Formatting:** The package automatically detects identifier types and applies appropriate formatting (enabled by default via `format_ids = TRUE`):
+**Smart ID Formatting:** With `format_ids = TRUE` (the default), the identifiers of the probability and health files (`id_col` and `record_id_col`) are written as text one value at a time, and health records are matched to exposure units on that text:
 
-| ID Type | Example Input | Formatted Output | Behavior |
+| Identifier (as read from the file) | Example Input | Formatted Output | Behavior |
 |---------|---------------|------------------|----------|
-| Numeric FIPS (1-5 digits) | `1`, `6001` | `"00001"`, `"06001"` | Zero-padded to 5 digits |
-| Census tracts (11 digits) | `6001001234` | `"6001001234"` | Converted to character only |
-| Alphanumeric IDs | `"PTD001"`, `"CA-01"` | `"PTD001"`, `"CA-01"` | Preserved unchanged |
+| Whole number from 1 to 99999 (e.g., county FIPS) | `1`, `6001` | `"00001"`, `"06001"` | Zero-padded to 5 digits |
+| Other number (0, negative, above 99999, or fractional) | `0`, `6001400100` | `"0"`, `"6001400100"` | Written in full, without padding or scientific notation |
+| Missing | `NA` | `NA` | Stays missing, so the record is reported as unmatched |
+| Text (e.g., alphanumeric IDs) | `"PTD001"`, `"CA-01"` | `"PTD001"`, `"CA-01"` | Preserved unchanged |
 
-Set `format_ids = FALSE` to skip formatting and use identifiers as-is.
+Because each value is formatted on its own, a code such as 0 for an unknown county does not change how the other identifiers are written. A numeric code longer than 5 digits, such as a census tract, has already lost any leading zero when the file was read (`"06001400100"` is read as 6001400100), so it matches only if both files store it the same way (both as numbers or both as text). Set `format_ids = FALSE` to skip formatting and use identifiers as-is (converted to text).
 
 ### Detailed Input Data Specifications
 
@@ -957,11 +1055,11 @@ The probability data contains multinomial probabilities for concentration catego
 
 | Column Name | Description | Required |
 |-------------|-------------|----------|
-| `GEOID10` (or custom via `id_col`) | Geographic identifier (FIPS, census tract, ZIP, etc.) | Yes |
+| `GEOID10` (or custom via `id_col`) | Geographic or participant identifier (FIPS, census tract, ZIP, participant ID, etc.) | Yes |
 | `prob_C1` (or custom via `prob_cols`) | Probability of concentration < cutoff₁ (Category 1) | Yes* |
 | `prob_C2` (or custom via `prob_cols`) | Probability of cutoff₁ ≤ concentration < cutoff₂ (Category 2) | Yes* |
 | `prob_C3` (or custom via `prob_cols`) | Probability of concentration ≥ cutoff₂ (Category 3) | Yes* |
-| `Wells_2010` (or custom via `pop_well_col`) | Population using private wells in the geographic unit | Yes |
+| `Wells_2010` (or custom via `pop_well_col`) | Population weight of each row, used only to average the rows of a unit that has several rows (for example, the grid cells of a county); it has no effect when each unit has one row. Values must not be negative; missing values are allowed | Yes (a column of 1s will do when each unit has one row) |
 
 **\*Note on column names:** The `prob_C1`, `prob_C2`, `prob_C3` column names are package defaults. You can use **custom column names** by specifying them via the `prob_cols` parameter:
 
@@ -973,12 +1071,16 @@ results <- perform_sensitivity_analysis(
 )
 ```
 
+`cat_label` needs one label per probability column, in the same order (the default is `c("<5", "5-10", "10+")`), and `drop_cat_label_ref` must be a single one of them: the reference category of the exposure contrasts.
+
 **Category interpretation:**
 - `prob_C1` (or first column): P(concentration < cutoff₁) — Low exposure
 - `prob_C2` (or second column): P(cutoff₁ ≤ concentration < cutoff₂) — Moderate exposure
 - `prob_C3` (or third column): P(concentration ≥ cutoff₂) — High exposure
 
-The probabilities must sum to 1.0 for each row.
+Each value must be a probability between 0 and 1, and the probabilities should sum to 1 for each row; each unit's combined probabilities are rescaled to sum to 1 before the categories are drawn. A row with a missing probability is treated as missing as a whole (see [Missing Exposure Data](#missing-exposure-data)).
+
+**Several rows per unit:** A unit may have several rows, for example one per grid cell. Their combined probabilities are averaged with `pop_well_col` as the weights, which must not be negative (missing values are allowed). Rows without valid probabilities are left out of the average. So are rows without modeled probabilities, such as NoData cells, when the unit has other rows with modeled probabilities; only a unit without any such row uses its measured probabilities alone. Rows whose weight is missing or zero are also left out, and if no row has a usable weight, the rows are averaged without weights. The concentration data must then repeat the unit's row once per probability row, in the same order, so a file with one row per unit, such as the output of `prepare_conc_data()`, fits only probability data with one row per unit.
 
 #### Measured Concentration Data
 
@@ -986,38 +1088,70 @@ The concentration data provides measured contaminant concentration parameters.
 
 | Column Name | Description | Required |
 |-------------|-------------|----------|
-| `GEOID10` (or matching `id_col`) | Geographic identifier matching probability data | Yes |
+| `GEOID10` (or matching `id_col`) | Geographic or participant identifier matching the probability data | Yes |
 | `conc_meanlog` (or custom via `conc_mean_col`) | Log-scale mean of concentration | Yes** |
-| `conc_sdlog` (or custom via `conc_sd_col`) | Log-scale standard deviation | No (uses `default_sdlog` if missing) |
-| `PWELL_private_pct` (or custom via `pwell_col`) | Percentage of population using private wells (0-100) | Yes |
+| `conc_sdlog` (or custom via `conc_sd_col`) | Log-scale standard deviation (positive) | No (uses `default_sdlog` if missing) |
+| `PWELL_private_pct` (or custom via `pwell_col`) | Percentage of population using private wells (0-100): the weight of the modeled probabilities, with the rest on the measured ones. Values outside 0-100 are rejected, so multiply a 0-1 fraction by 100 | Yes |
 
-**\*\*Alternative:** If you have raw concentrations instead of lognormal parameters, specify the concentration column via `conc_raw_col` and geoExposeR will automatically convert using: `meanlog = log(concentration + 0.1)`.
+**\*\*Alternative:** If you have raw concentrations instead of lognormal parameters, specify the concentration column via `conc_raw_col` and geoExposeR will automatically convert using: `meanlog = log(concentration + 0.1)` (see Step 2.3 of the [Data Preparation Workflow](#data-preparation-workflow)). The raw column is used only when the file has no `conc_meanlog` column; an existing one takes precedence, with a message. It must hold numbers: replace non-detect codes such as `"<1"` or `"ND"` with numbers (for example 0 or half the detection limit) before the analysis, and leave missing values empty or `NA`.
 
-#### Health Outcome Data (birth_data)
+#### Missing Exposure Data
 
-The health data file can use **any column names** as long as they are correctly referenced in the `regression_formula` and other parameters. Column names are **user-defined** and flexible.
+Each row's modeled and measured probabilities are combined as `pwell / 100 × modeled + (1 − pwell / 100) × measured`, where `pwell` is the row's `pwell_col` value. A probability row with any missing value is treated as missing as a whole, and a row that cannot be combined uses the complete source alone:
+
+| Modeled probabilities | Measured concentration | `pwell_col` | Probabilities used |
+|-----------------------|------------------------|-------------|--------------------|
+| Present | Present | Present | Weighted combination |
+| Present | Missing (or a negative raw value) | Any | Modeled alone |
+| Missing | Present | Any | Measured alone |
+| Present | Present | Missing | Modeled alone, with a warning |
+| Missing | Missing | Any | None: the unit gets no imputed exposure |
+
+A measured concentration of 0 is a valid value, not a missing one. Health records whose identifier is absent from the exposure data, or whose unit has no probabilities, get no imputed exposure. A warning gives their number and up to five identifiers for each cause. With `apply_imputation_fallback = TRUE` (the default) they are given the most common category of each imputed dataset, and with `FALSE` they are dropped. The analysis stops if no health record can receive an imputed exposure.
+
+**Complete-case analysis:** To analyse only the units (or participants) with a measured value, remove the other records from the health file and leave both exposure files and `seed` unchanged. Each unit's categories are drawn in the order of the probability file before the health records are merged, so the remaining records keep the draws they have in the full analysis. Removing units from both exposure files changes the draws of the units that follow them, and removing them from the concentration file alone is an error, since both files must describe the same units.
+
+#### Health Outcome Data (birth_data_txt)
+
+The health data file can use **any column names** as long as they are correctly referenced in the `regression_formula` and other parameters. Column names are **user-defined** and flexible. The file is delimited text (`.txt` or `.csv`; the separator is detected) with one record per row, and empty fields are read as missing values (`NA`).
 
 | Parameter | Default Column Name | Description | Can Be Customized? |
 |-----------|---------------------|-------------|-------------------|
 | `record_id_col` | `"FIPS"` | Geographic/participant identifier matching exposure data | Yes |
 | `targets` | `c("OEGEST", "BWT")` | Health outcome columns for regression | Yes |
 | Covariates | (user-defined) | Any columns referenced in `regression_formula` | Yes |
+| `rucc_col` | `NULL` (none) | Rural-Urban Continuum Code column. When given, a logical column `rural` (`RUCC > 3`, the nonmetro codes 4-9) is added for use in `regression_formula` | Yes (optional) |
+| `columns_to_select` | `NULL` (all columns) | Columns to keep. `record_id_col` and `rucc_col` are always kept; include the targets and the variables of `regression_formula` | Yes (optional) |
 
 **Example with custom column names:**
 ```r
-# Your health data has columns: participant_id, birthweight_g, gest_weeks, mom_age, smoking
+# Your health data has columns: participant_id, county, birthweight_g, gest_weeks, mom_age, smoking
 results <- perform_sensitivity_analysis(
+  id_col = "participant_id",                  # ID column of both exposure files
   record_id_col = "participant_id",           # Your ID column
   targets = c("birthweight_g", "gest_weeks"), # Your outcome columns
-  regression_formula = "~ as.factor(ExposureLevel) + mom_age + smoking + (1|participant_id)",
+  regression_formula = "~ as.factor(ExposureLevel) + mom_age + smoking + (1 | county)",
   # ... other parameters
 )
 ```
+
+Here each participant is an exposure unit with a single record, so a random intercept for `participant_id` cannot be estimated (lme4 stops with "number of levels of each grouping factor must be < number of observations"). Group by a unit with several participants, such as `county` from the health file, or use `model_type = "fixed"` without random-effects terms.
 
 **Key points:**
 - The `regression_formula` must reference actual column names in your health data
 - The identifier column specified by `record_id_col` must have matching values in the exposure data
 - All covariates in the formula must exist in the health data file
+- The columns loaded from the file (all of them, or those named in `columns_to_select`) must not include one named like `exposure_level_col` (default `"ExposureLevel"`) or `.id`: the analysis creates both
+
+### Input Validation
+
+`perform_sensitivity_analysis()` checks its arguments and input files before any data are loaded, and stops with a message that names the argument or column. In particular:
+
+- The three files exist and are `.csv` or `.txt` files, and they have the columns named by `id_col`, `prob_cols`, `pop_well_col`, `pwell_col`, `conc_mean_col` (or `conc_raw_col`), `record_id_col`, and `rucc_col`.
+- `regression_formula` is required and one-sided (each target is used as the response). It contains the exposure written as `as.factor(<exposure_level_col>)`, not `factor()` or the bare column name, and keeps the intercept (no `- 1` or `+ 0`). Fixed-effects models must have no random-effects terms, random- and mixed-effects models at least one, and random-effects models intercepts only.
+- `cat_label` has one label per column of `prob_cols`, in the same order, and `drop_cat_label_ref` is a single label from `cat_label`. `conc_cutoffs` holds positive, increasing values, one fewer than `prob_cols`.
+- The numeric columns hold numbers: text such as `"<1"` or `"ND"` in `prob_cols`, `pop_well_col`, `pwell_col`, `conc_mean_col`, `conc_raw_col`, or `conc_sd_col` is an error that shows the values. Probabilities lie between 0 and 1, `pwell_col` values between 0 and 100, `pop_well_col` values are not negative, and `conc_sd_col` values are positive; missing values are allowed.
+- Required arguments are not `NULL`; `ndraws`, `mice_m`, and `mice_maxit` are positive whole numbers; `seed` is a whole number in R's integer range; `default_sdlog` is positive; and `format_ids` and `apply_imputation_fallback` are `TRUE` or `FALSE`.
 
 ## Data Preparation Workflow
 
@@ -1053,10 +1187,10 @@ The `prepare_prob_data()` function handles raster extraction, conversion from ex
 library(terra)
 library(sf)
 
-# Load probability rasters and geographic boundaries
+# Probability rasters (a named list of file paths) and geographic boundaries
 prob_rasters <- list(
-  gt5 = rast("path/to/prob_gt5.tif"),    # P(concentration > 5)
-  gt10 = rast("path/to/prob_gt10.tif")   # P(concentration > 10)
+  gt5 = "path/to/prob_gt5.tif",    # P(concentration > 5)
+  gt10 = "path/to/prob_gt10.tif"   # P(concentration > 10)
 )
 counties <- st_read("path/to/county_boundaries.shp")
 
@@ -1072,10 +1206,13 @@ prob_data <- prepare_prob_data(
 ```
 
 The function automatically:
-- Extracts raster values for each geographic unit
+- Matches each cutoff to the raster whose name contains it as a whole number (`gt5` for 5; `gt1` does not match 10)
+- Extracts raster values for each geographic unit; the `"centroid"` method uses a point on the unit's surface when the centroid falls outside the unit (e.g., a concave or multipart county)
 - Converts exceedance probabilities to multinomial categories (e.g., P(As<5), P(5≤As<10), P(As≥10))
 - Normalizes probabilities to sum to 1.0
 - Saves the formatted output CSV
+
+The rasters must hold exceedance probabilities as fractions between 0 and 1; a raster stored as percentages is an error. A unit outside the rasters or on NoData cells gets `NA` for all three probabilities, with a warning that names it. Where the upper-cutoff raster exceeds the lower one, the unit's middle category is set to 0 and its probabilities are rescaled, with a warning. The `"mean"` method requires the `exactextractr` package.
 
 See `run_geoExposeR_from_geotiff.R` in the `examples/` folder for a complete working example.
 
@@ -1093,6 +1230,8 @@ selected <- subset_by_geography(
   geoid_list = c("06001", "06003", "06005")
 )
 ```
+
+The state filter keeps identifiers whose first two digits match, so it suits county codes and longer GEOIDs stored as text; county codes read back as numbers are zero-padded to 5 digits first.
 
 ### Step 2: Preparing Measured Concentration Data (`conc_data_csv`)
 
@@ -1134,6 +1273,15 @@ conc_data <- prepare_conc_data(
 )
 ```
 
+For raw input, measured zeros (e.g., non-detects) count toward each unit's mean, missing concentrations are dropped, and negative values are dropped with a warning. With `population_col`, a measurement with a missing or negative population is left out of the weighted mean, with a warning, and a unit with no usable population is averaged without weights. Each unit's mean is floored at `min_concentration` (0.1 by default) before conversion, so a unit measured only as 0 is still converted.
+
+Some further details:
+- The populations are used as numbers of people (frequency weights), so give them in persons, not thousands or shares.
+- A unit without a usable standard deviation (a single measurement, identical measurements, or a summary row without one) gets one of half its floored mean.
+- A unit without a usable measurement keeps its row, with `NA` for `conc_meanlog` and `conc_sdlog`, so it uses the modeled probabilities alone: for summary input, a unit with a missing mean; for raw input, a unit whose concentrations are all missing or negative (with `n_systems` 0). The output therefore covers the same units as the input, as `conc_data_csv` must cover the same units as `model_prob_csv`.
+- For raw input, each unit takes its first non-missing `private_well_pct_col` value, with a warning if a unit's values differ.
+- `population_col` and `private_well_pct_col` must name existing columns, and the concentration, population, mean, SD, and private-well columns must be numeric: text such as `"<1"` is an error that shows the values.
+
 See `run_geoExposeR_data_pipeline.R` in the `examples/` folder for a complete working example.
 
 #### 2.3 Automatic Lognormal Conversion
@@ -1153,6 +1301,10 @@ results <- perform_sensitivity_analysis(
 The package automatically calculates:
 - `meanlog = log(concentration + 0.1)` for concentrations of 0 or more, so a measured 0 gives `log(0.1)`; missing or negative concentrations are set to `NA` (negative values with a warning), and those units use the modeled probabilities alone
 - `sdlog` = `default_sdlog` (or from `conc_sd_col` if that column exists)
+
+`conc_raw_col` is used only when the file has no `conc_mean_col` column; if it has one, that column is used, with a message (a warning if the column is empty). The column must be numeric, so replace non-detect codes such as `"<1"` or `"ND"` with numbers first.
+
+**This is not the conversion that `prepare_conc_data()` uses, so the two routes give different results for the same value.** `conc_raw_col` treats the measured value (plus 0.1) as the median of a lognormal distribution with `sdlog = default_sdlog`, while `prepare_conc_data()` treats it as the arithmetic mean, with a standard deviation of half the mean when none is available (`sdlog` 0.47). For a unit measured at 3 µg/L and cutoffs of 5 and 10 µg/L, P(concentration ≥ 5) is 0.32 with `conc_raw_col` and `default_sdlog = 1`, and 0.09 with `prepare_conc_data()`. With `default_sdlog = 1`, the implied mean is 1.65 times the median (5.1 µg/L here), which matters when the measured value is itself a mean, such as a population-weighted average. Choose the route, and `default_sdlog`, to match what your measurements represent, and consider a sensitivity analysis over `default_sdlog`.
 
 ### Step 3: Preparing Health Outcome Data
 
@@ -1191,14 +1343,17 @@ health_data <- data.frame(
 # Example with participant IDs (individual-level analysis):
 individual_data <- data.frame(
   participant_id = c("P001", "P002", ...),  # Custom participant IDs
+  county = c("06001", "06001", ...),        # A unit with several participants,
+                                            # e.g. for (1 | county)
   BWT = c(3200, 3150, ...),
-  arsenic_exposure = c(4.2, 8.1, ...),      # Individual measurements
   age = c(28, 32, ...)
 )
+# Each participant's exposure is not read from the health file: put the
+# modeled probabilities in model_prob_csv and the measured concentrations in
+# conc_data_csv, both keyed by participant_id (id_col = "participant_id").
 
-# Ensure identifiers are properly formatted
-health_data$FIPS <- sprintf("%05d", as.integer(health_data$FIPS))
-
+# Numeric FIPS codes need no padding here: with format_ids = TRUE (the
+# default), the package zero-pads them when the file is read (6001 -> "06001")
 write.table(health_data, "health_outcomes.txt", sep = "\t", row.names = FALSE)
 ```
 
@@ -1219,7 +1374,7 @@ library(tidycensus)
 acs_data <- get_acs(
   geography = "county",
   variables = c(
-    total_housing = "B25001_001",
+    total_housing = "B25001_001"
     # Note: Direct well water data may require special tabulations
   ),
   year = 2020
@@ -1242,25 +1397,30 @@ final_conc <- conc_data %>%
   mutate(PWELL_private_pct = private_well_pct * 100)
 ```
 
+`PWELL_private_pct` is the weight that matters for every unit: it must be a percentage (0-100), here computed from a 0-1 fraction. `Wells_2010` (`pop_well_col`) is required but only weights the rows of a unit that has several rows, so with one row per county it has no effect. `add_well_percentages()` performs the percentage merge, matching identifiers whatever their type (see [Data Ingestion Functions](#data-ingestion-functions)).
+
 ### Step 5: Quality Control Checklist
 
 Before running geoExposeR, verify your prepared data:
 
 - [ ] **Probability Data** (`model_prob_csv`):
   - [ ] Probability columns sum to approximately 1.0 for each row
-  - [ ] No negative probabilities
+  - [ ] Probabilities are between 0 and 1 (fractions, not percentages)
   - [ ] Geographic IDs match between all datasets
   - [ ] Population weights are non-negative
 
 - [ ] **Concentration Data** (`conc_data_csv`):
+  - [ ] Same units as the probability data, with each unit's row repeated once per probability row
   - [ ] `meanlog` values are reasonable (typically -2 to 4 for µg/L)
   - [ ] `sdlog` values are positive (typically 0.5 to 2.0)
   - [ ] Private well percentages are between 0 and 100
+  - [ ] Numeric columns hold numbers only (no codes such as `"<1"` or `"ND"`)
 
 - [ ] **Health Data**:
   - [ ] FIPS codes are properly formatted (5 digits)
   - [ ] Outcome variables have appropriate ranges
-  - [ ] Missing values are coded consistently (NA)
+  - [ ] Missing values are coded consistently (NA or an empty field)
+  - [ ] No column named `ExposureLevel` (or your `exposure_level_col`) or `.id`
 
 ### Example: Complete State-Level Workflow
 
@@ -1271,7 +1431,8 @@ Here's a complete example for preparing data for a single state:
 library(terra)
 library(sf)
 library(dplyr)
-library(tidycensus)
+library(tigris)          # counties()
+library(exactextractr)   # exact_extract()
 
 # 1. Load probability rasters
 prob_rasters <- c(
@@ -1296,7 +1457,8 @@ prob_ca <- ca_counties %>%
   st_drop_geometry() %>%
   select(GEOID10 = GEOID, prob_C1, prob_C2, prob_C3)
 
-# 4. Add well population (example - replace with actual data)
+# 4. Add well population (example - replace with actual data). Required, but
+#    with one row per county these weights have no effect
 prob_ca$Wells_2010 <- runif(nrow(prob_ca), 1000, 50000)
 
 # 5. Prepare concentration data (example structure)
@@ -1389,34 +1551,39 @@ Tests are configured for speed and reliability:
 - **Synthetic data**: All tests use generated dummy data, no external dependencies
 - **Comprehensive coverage**: Tests data loading, imputation, regression, and output generation
 - **Warning suppression**: Expected MICE convergence warnings are suppressed for clean output
-- **Automatic cleanup**: Temporary files are automatically removed after each test
+- **Temporary files**: Most tests write to temporary directories that they remove afterwards; the main suite also leaves `tests/testthat/test_output/` and `tests/testthat/sensitivity_results/`, which are git-ignored
 
 ### Expected Test Output
 
-A successful test run will show:
+A successful test run (`devtools::test()`) will show one line per test file, with the pooled results that one test prints:
 ```
 ✔ | F W  S  OK | Context
-⠹ |          3 | Test perform_sensitivity_analysis with comprehensive coverage                                                                                                                                  
+✔ |        183 | data-ingestion [1.0s]
+✔ |         82 | data-loading
+⠹ |          3 | Test perform_sensitivity_analysis with comprehensive coverage
 --- Pooled Analysis Results ---
 $BWT
-    term      q.mi    se.mi statistic  conf.low conf.high   p.value
-1  5-10 14.641932 39.77041 0.3681614 -72.92239  102.2063 0.7197590
-2   10+  7.061721 44.69140 0.1580107 -89.74262  103.8661 0.8769384
+  term      q.mi    se.mi statistic  conf.low conf.high   p.value
+1 5-10 14.641932 39.77041 0.3681614 -72.92239  102.2063 0.7197590
+2  10+  7.061721 44.69140 0.1580107 -89.74262  103.8661 0.8769384
 
 $OEGEST
-    term        q.mi     se.mi  statistic   conf.low conf.high   p.value
-1  5-10 -0.02647891 0.1420687 -0.1863810 -0.3189409 0.2659831 0.8536366
-2   10+ -0.02328979 0.1665429 -0.1398426 -0.3652842 0.3187046 0.8898402
+  term        q.mi     se.mi  statistic   conf.low conf.high   p.value
+1 5-10 -0.02647891 0.1420687 -0.1863810 -0.3189409 0.2659831 0.8536366
+2  10+ -0.02328979 0.1665429 -0.1398426 -0.3652842 0.3187046 0.8898402
 
 -----------------------------
 [1] "Checking results for target: BWT"
 [1] "Checking results for target: OEGEST"
-✔ |        616 | Test perform_sensitivity_analysis with comprehensive coverage [14.9s]
+✔ |        651 | Test perform_sensitivity_analysis with comprehensive coverage [7.4s]
+✔ |         96 | imputation
+✔ |         50 | regression [9.8s]
+✔ |        129 | validation
 
 ══ Results ═════════════════════════════════════════════════════════════════════
-Duration: 14.9 s
+Duration: 19.5 s
 
-[ FAIL 0 | WARN 0 | SKIP 0 | PASS 616 ]
+[ FAIL 0 | WARN 0 | SKIP 0 | PASS 1191 ]
 ```
 
 ### Continuous Integration
@@ -1431,7 +1598,7 @@ The package includes automated testing via GitLab CI/CD (`.gitlab-ci.yml`):
 
 ### Code Coverage
 
-The package maintains 100% test coverage across all source files:
+The package maintains 100% line coverage across all source files:
 
 | File | Coverage |
 |------|----------|
@@ -1484,8 +1651,8 @@ Rscript -e "suppressWarnings(devtools::test())"
 # Or run tests with extended timeout
 Rscript -e "options(testthat.default_timeout = 600); devtools::test()"
 
-# Skip slow integration tests and run only unit tests
-Rscript -e "devtools::test(filter = 'unit')"
+# Run a single test file, e.g. tests/testthat/test-regression.R
+Rscript -e "devtools::test(filter = 'regression')"
 ```
 
 **Memory issues:**
@@ -1551,7 +1718,7 @@ Install these core dependencies manually before installing geoExposeR:
 install.packages(c("R6", "digest", "purrr", "vctrs", "glue"))
 
 # Then install geoExposeR from USGS GitLab
-pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.1")
+pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.2.0")
 ```
 
 **Why this happens:**
@@ -1584,7 +1751,7 @@ This issue typically occurs when:
    
    # Reinstall dependencies and package
    install.packages(c("pak", "R6", "digest", "purrr", "vctrs", "glue"))
-   pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.1.1")
+   pak::pak("git::https://code.usgs.gov/envirohealth/geoExposeR.git@1.2.0")
    ```
 
 4. **Check R version compatibility:**
@@ -1603,7 +1770,7 @@ This work was supported by the National Heart, Lung, and Blood Institute (R21HL1
 
 This project is in the public domain under the CC0 1.0 Universal license - see the [LICENSE](https://code.usgs.gov/envirohealth/geoExposeR/-/blob/main/LICENSE) file for details.
 
-**Version:** 1.1.1 | **Status:** Under active development
+**Version:** 1.2.0 | **Status:** Under active development
 
 ## References
 

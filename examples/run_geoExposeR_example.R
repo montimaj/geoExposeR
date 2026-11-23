@@ -1,5 +1,5 @@
 #' =============================================================================
-#' Example: Running geoExposeR with Dominion Data
+#' Example: Running geoExposeR with the Bundled Arsenic Data
 #' =============================================================================
 #' 
 #' This script demonstrates how to use the geoExposeR package to perform
@@ -20,6 +20,12 @@
 #'       age_decade (age group: 30-39, 40-49, etc.)
 #'
 #' See examples/input_data/README.md for full column documentation.
+#'
+#' For participant-level cohorts with known true effects (complete case vs the
+#' package default for missing measurements; continuous, binary and
+#' multi-category outcomes; covariate imputation), see the simulated cohort
+#' examples, examples/run_simulated_*.R, described in
+#' examples/simulated/README.md.
 #' 
 #' Author: Dr. Sayantan Majumdar (sayantan.majumdar@dri.edu)
 #' =============================================================================
@@ -75,10 +81,20 @@ cat("  Demographics data:", demographics_data_path, "\n\n")
 #   - default_sdlog: Default sdlog value (optional, defaults to 1.0)
 #
 # The package will automatically calculate:
-#   - meanlog = log(concentration + 0.1)
+#   - meanlog = log(concentration + 0.1), so the measured value is treated as
+#     (about) the median of a lognormal distribution; a measured 0 gives
+#     meanlog = log(0.1)
 #   - sdlog = default_sdlog (or from conc_sd_col if provided)
 #
-# This eliminates the need for manual preprocessing!
+# A missing concentration (NA: no monitoring data) gives no meanlog, so that
+# county uses the modeled probabilities alone. In conc_dom.csv, 14 of the 50
+# counties have no measurement and 25 are measured at 0. conc_raw_col is used
+# only when the file has no conc_mean_col column ("conc_meanlog" by default).
+#
+# This eliminates the need for manual preprocessing! Note that
+# prepare_conc_data() converts differently (it treats each value as a mean
+# with a standard deviation), so the two routes give different results for
+# the same data; see run_geoExposeR_from_geotiff.R.
 # ==============================================================================
 
 # Read concentration data to show available columns
@@ -91,7 +107,12 @@ cat("Using 'weighted_as20062008' for automatic lognormal conversion.\n\n")
 # ==============================================================================
 
 # Number of imputed datasets to generate
-# Use a small number (5-10) for testing, larger (20-100) for publication
+# Use a small number (5-10) for testing, larger (20-100) for publication.
+# These example data are sparse (most counties are almost certainly below
+# 5 ug/L), so with more draws some imputed datasets have no record in a
+# category, or every record in one category. The package then pools that
+# category's term over fewer datasets, or skips the dataset, with a warning
+# (with this seed and ndraws = 20, 1 of the 20 datasets is skipped).
 ndraws <- 5
 
 # Target health outcome(s)
@@ -99,8 +120,9 @@ ndraws <- 5
 targets <- c("SBP")
 
 # Define the regression formula
-# geoExposeR uses mixed-effects models (lme4::lmer), so the formula needs at
-# least one random-effects term.
+# This example uses the default model_type = "mixed" (lme4::lmer), so the
+# formula needs at least one random-effects term; model_type = "fixed" needs
+# none.
 #
 # PRIMARY EXAMPLE: a geographic random INTERCEPT by county, (1 | id).
 # ---------------------------------------------------------------------------
@@ -174,7 +196,9 @@ results <- tryCatch({
     # Custom column names matching the original data files
     id_col = "id",                            # ID column in prob/conc data
     prob_cols = c("RFCprobC1", "RFCprobC2", "RFCprobC3"),  # Probability columns
-    pop_well_col = "pub_water_pop",              # Population column in prob data
+    # Population column in prob data (required). It only weights rows that
+    # share an id, so with one row per county, as here, it has no effect.
+    pop_well_col = "pub_water_pop",
     record_id_col = "id",                     # ID column in demographics
     exposure_level_col = exposure_level_col,
     # Use raw concentration column for automatic lognormal conversion
@@ -182,7 +206,9 @@ results <- tryCatch({
     default_sdlog = 1.0,                     # Default sdlog value
     pwell_col = "Dom_Pop_Percent",           # Private well percentage
     conc_cutoffs = c(5, 10),
-    # Imputation settings
+    # Imputation settings. The mice_* arguments are used only when
+    # impute_vars names covariates to impute; for covariate imputation, see
+    # the simulated cohort examples (examples/simulated/README.md).
     seed = seed,
     mice_m = 1,
     mice_maxit = 5,

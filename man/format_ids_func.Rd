@@ -15,19 +15,26 @@ format_ids_func(data_frame, id_col)
 Data frame with formatted identifiers as character strings
 }
 \description{
-Intelligently formats identifiers based on their detected type. For numeric
-IDs that appear to be FIPS codes (1-5 digits), applies zero-padding to
-5 digits. For other formats (alphanumeric, longer codes, etc.), converts
-to character strings without modification.
+Writes an identifier column as text, so that the exposure and health files
+write each unit the same way. Numeric identifiers are formatted one value
+at a time, so an unusual value (such as a code of 0 for an unknown county)
+does not change how the other values are written.
 }
 \details{
-The function uses the following logic:
+Each numeric identifier is formatted as follows:
 \itemize{
-\item If all non-NA values are numeric and <= 99999, applies 5-digit
-zero-padding (typical for county FIPS codes)
-\item If values are already character strings or contain non-numeric
-values, converts to character without modification
-\item NA values are preserved as NA
+\item a whole number from 1 to 99999 is zero-padded to 5 digits (typical
+for county FIPS codes: 6001 becomes "06001");
+\item any other number (0, a negative number, a whole number above 99999
+or a number with a fractional part) is written in full, without
+padding or scientific notation (100000 becomes "100000", not
+"1e+05");
+\item NA stays NA.
 }
+Character identifiers (alphanumeric codes, or codes read as text) are used
+as they are. Units are matched between files on the resulting text. A
+numeric code longer than 5 digits has already lost any leading zero when
+the file was read (a census tract "06001400100" becomes "6001400100"), so
+such codes match only if every file writes them the same way.
 }
 \keyword{internal}

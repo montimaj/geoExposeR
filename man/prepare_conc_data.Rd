@@ -20,7 +20,9 @@ prepare_conc_data(
 }
 \arguments{
 \item{conc_data}{A data frame containing concentration measurements. Can be
-raw measurements or summary statistics.}
+raw measurements or summary statistics. The concentration, population,
+mean, SD and private-well columns must be numeric: text such as "<1" is
+an error that shows the offending values.}
 
 \item{id_col}{Character. Column name containing geographic identifiers.
 Default is "county_fips".}
@@ -29,11 +31,20 @@ Default is "county_fips".}
 concentrations. Default is "concentration".}
 
 \item{population_col}{Optional character. Column name for population served
-by each water system, used for weighted averaging.}
+by each water system, used for weighted averaging of raw input. The
+populations are used as numbers of people (frequency weights), so give
+them in persons rather than thousands or shares: the weighted standard
+deviation divides by the total population minus 1. A name that is not a
+column of \code{conc_data} is an error.}
 
 \item{private_well_pct_col}{Optional character. Column name containing
-private well percentage. If NULL, must be provided separately or merged
-from another source.}
+private well percentage (0-100), returned as \code{PWELL_private_pct}. For raw
+input, each unit gets the first non-missing value of its rows (including
+rows without a usable concentration), with a warning if a unit's values
+differ. A name that is not a column of \code{conc_data} is an error. If NULL,
+must be provided separately or merged from another source (e.g., with
+\code{\link[=add_well_percentages]{add_well_percentages()}}); summary input then keeps a
+\code{PWELL_private_pct} column it already has.}
 
 \item{input_type}{Character. Type of input data: "raw" for individual
 measurements, "summary" for pre-aggregated statistics. Default is "raw".}
@@ -44,18 +55,29 @@ concentration. Default is "mean_concentration".}
 \item{sd_col}{Character. For summary input, column name for standard
 deviation. Default is "sd_concentration".}
 
-\item{default_sdlog}{Numeric. Default sdlog value to use when SD cannot be
-calculated. Default is 1.0.}
+\item{default_sdlog}{Numeric. Fallback sdlog, used only when the conversion
+gives a missing, non-finite or zero sdlog for a measured unit (for
+example, a standard deviation so small relative to the mean that sdlog
+rounds to 0).
+A unit without a usable standard deviation instead gets one of half its
+mean (see Details). Default is 1.0.}
 
-\item{min_concentration}{Numeric. Minimum concentration value to avoid log(0).
-Default is 0.1.}
+\item{min_concentration}{Numeric. Floor applied to each unit's mean
+concentration before conversion, so that a unit measured only as 0 can
+still be converted. Default is 0.1.}
 
 \item{output_file}{Optional file path to save the resulting CSV.}
 }
 \value{
-A data.table with columns for geographic ID, conc_meanlog
-(lognormal mean), conc_sdlog (lognormal SD), and optionally
-PWELL_private_pct.
+A data.table with the columns \code{GEOID10} (the identifier from
+\code{id_col}), \code{conc_meanlog} and \code{conc_sdlog} (the mean and standard
+deviation of log concentration), \code{PWELL_private_pct} when a private-well
+percentage is available (see \code{private_well_pct_col}), and \code{n_systems}
+(the number of measurements of each unit used, 0 for a unit without a
+usable concentration) for raw input, or when summary input already has
+that column. Raw input gives one row per unit, every unit of the input
+included, in order of first appearance; summary input gives one row per
+input row.
 }
 \description{
 Processes measured concentration data and converts to lognormal
@@ -69,6 +91,31 @@ parameters using the following formulas:
 
 where \eqn{\mu} is the arithmetic mean and \eqn{\sigma} is the standard
 deviation of the concentrations.
+
+For raw input, zero concentrations are kept, so a measured 0 (for example,
+a non-detect) lowers its unit's mean. Missing concentrations are dropped, and
+negative values are dropped with a warning. A unit whose concentrations are
+all missing or negative has no measurement: its row is kept with \code{NA} for
+\code{conc_meanlog} and \code{conc_sdlog}, and a message gives the number of such
+units. It therefore uses the modeled probabilities alone, and the file
+still has a row for every unit, as \code{\link[=perform_sensitivity_analysis]{perform_sensitivity_analysis()}}
+requires. If no concentration at all is zero or positive, the function
+stops.
+
+Each unit's mean is floored at \code{min_concentration} before conversion. A unit
+without a usable standard deviation (a single measurement, identical
+measurements, or a summary row without one) gets a standard deviation of
+half its floored mean, so a unit whose mean is below the floor (including a
+mean of 0) gets the floor and half of it.
+
+For summary input, a unit whose mean is missing has no measurement: its row
+is kept with \code{NA} for \code{conc_meanlog} and \code{conc_sdlog}, and a message gives
+the number of such units. It therefore uses the modeled probabilities alone,
+as with \code{conc_raw_col} in \code{\link[=perform_sensitivity_analysis]{perform_sensitivity_analysis()}}.
+
+With \code{population_col}, a measurement with a missing or negative population
+is left out of the weighted mean, with a warning, and a unit with no usable
+population (missing, zero or negative) is averaged without weights.
 }
 \examples{
 \dontrun{

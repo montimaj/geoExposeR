@@ -4,22 +4,41 @@
 #' concentration lognormal to multinomial, and create weighted combined
 #' probability matrix.
 #'
+#' The two files are combined row by row (see [validate_data_alignment()] and
+#' [create_weighted_prob_matrix()]). A unit may have several rows in the
+#' probability data, for example one per grid cell. Its concentration row must
+#' then be repeated once per probability row, and [impute_exposure()] averages
+#' the unit's rows, weighted by `pop_well_col`.
+#'
+#' In a unit that has rows with modeled probabilities, a row without them (a
+#' NoData cell, or a row with a missing category) gets a combined row of
+#' `NA`, so [impute_exposure()] leaves it out whatever its `pop_well_col`
+#' weight, and the unit's probabilities come from its other rows. Only a unit
+#' without any row of modeled probabilities uses the measured probabilities
+#' alone (see [create_weighted_prob_matrix()]). Otherwise the concentration
+#' row that a measured unit repeats for every cell would give each NoData cell
+#' the measured probabilities alone, weighted by the cell's population.
+#'
 #' This function is used within the sensitivity analysis workflow.
 #' @param model_prob_csv Path to modeled probability data CSV
 #' @param conc_data_csv Path to measured concentration data CSV
 #' @param prob_cols Column names for exposure probability categories
-#' @param pop_well_col Column name for population weights
+#' @param pop_well_col Column name for population weights. They are used only
+#'   to average several rows that share an `id_col` value (for example, the
+#'   grid cells of one county), and have no effect when each unit has one row.
 #' @param conc_mean_col Column name for concentration lognormal meanlog
 #' @param conc_sd_col Column name for concentration lognormal sdlog
 #' @param conc_raw_col Column name for raw concentration values (optional)
 #' @param default_sdlog Default sdlog value when not provided (default: 1.0)
-#' @param pwell_col Column name for private well percentage
+#' @param pwell_col Column name for the percentage (0-100) of the population
+#'   using private wells, which is the weight of the modeled probabilities
 #' @param id_col Column name for geographic identifier
 #' @param conc_cutoffs A numeric vector of cutoffs for categorizing exposure
 #' levels based on concentration data
 #' @param format_ids Logical. Whether to apply smart identifier formatting.
-#'   If TRUE (default), numeric FIPS-like codes (1-5 digits) are zero-padded,
-#'   while alphanumeric identifiers are preserved unchanged.
+#'   If TRUE (default), each identifier is formatted on its own: whole numbers
+#'   from 1 to 99999 are zero-padded to five digits, other numbers are written
+#'   in full, text identifiers are kept unchanged, and NA stays NA.
 #' @return List containing processed exposure data
 #'
 #' @keywords internal
@@ -44,8 +63,7 @@ load_and_process_exposure_data <- function(
   datmatx_conc <- data.table::fread(
     conc_data_csv,
     header = TRUE,
-    showProgress = FALSE,
-    nThread = parallel::detectCores()
+    showProgress = FALSE
   )
 
   # Auto-calculate lognormal parameters if needed
@@ -104,7 +122,10 @@ load_and_process_exposure_data <- function(
     pwell_col = pwell_col
   )
 
-  # replace negative values with zero
+  # Replace negative values with zero. Each row is a weighted mean of
+  # probabilities, so a negative value can only be floating-point noise:
+  # input validation rejects weights outside 0-100 and probabilities outside
+  # 0-1.
   rasterprob_combined[rasterprob_combined < 0] <- 0
 
   # Format identifiers if requested
@@ -119,6 +140,19 @@ load_and_process_exposure_data <- function(
     formatted_prob[[id_col]] <- as.character(formatted_prob[[id_col]])
   }
 
+  # create_weighted_prob_matrix() gave a row without modeled probabilities
+  # (e.g. a NoData cell) the measured probabilities alone. In a unit that has
+  # rows with modeled probabilities, that row is set to NA instead, so that
+  # impute_exposure() leaves it out: the unit's concentration row is repeated
+  # for every cell, and would otherwise enter the unit's probabilities once per
+  # NoData cell, weighted by the cell's population. The units are those
+  # impute_exposure() uses, the formatted identifiers. The row index is
+  # computed outside `[`, from plain vectors.
+  unit_ids <- formatted_prob[[id_col]]
+  model_ok <- rowSums(is.na(prob_input$rasterprob_model)) == 0
+  nodata_rows <- !model_ok & unit_ids %in% unit_ids[model_ok]
+  rasterprob_combined[nodata_rows, ] <- NA_real_
+
   return(list(
     datmatx_prob = formatted_prob,
     rasterprob_combined = rasterprob_combined,
@@ -130,7 +164,9 @@ load_and_process_exposure_data <- function(
 #'
 #' @param model_prob_csv Path to modeled probability data CSV file
 #' @param prob_cols Column names for exposure probability categories
-#' @param pop_well_col Column name for population weights
+#' @param pop_well_col Column name for population weights. They are used only
+#'   to average several rows that share an identifier (for example, the grid
+#'   cells of one county), and have no effect when each unit has one row.
 #' @return List with probability data, probability matrix, and cell populations
 #'
 #' @keywords internal
@@ -138,8 +174,7 @@ load_prob_data <- function(model_prob_csv, prob_cols, pop_well_col) {
   datmatx_prob <- data.table::fread(
     model_prob_csv,
     header = TRUE,
-    showProgress = FALSE,
-    nThread = parallel::detectCores()
+    showProgress = FALSE
   )
 
   # Validate required columns
@@ -167,13 +202,22 @@ load_prob_data <- function(model_prob_csv, prob_cols, pop_well_col) {
 #' Internal function to load birth data, select columns, create rural indicator,
 #' and format county identifiers.
 #'
+#' Empty fields are read as `NA`, like the string `"NA"`, so a blank value in
+#' a text column is a missing value rather than a category named `""`.
+#'
 #' @param birth_data_txt Path to birth data file
-#' @param columns_to_select Column names to select (NULL for all)
-#' @param rucc_col Column name for Rural-Urban Continuum Code
+#' @param columns_to_select Column names to keep (NULL keeps all columns).
+#'   `record_id_col` and, when given, `rucc_col` are always kept, because the
+#'   analysis needs them.
+#' @param rucc_col Column name for the Rural-Urban Continuum Code, or NULL.
+#'   When given, a logical column `rural` is added: `TRUE` for nonmetro codes
+#'   (RUCC > 3, i.e. codes 4-9), `FALSE` for metro codes 1-3, and `NA` where
+#'   the code is missing. Use `rural` in `regression_formula` to adjust for it.
 #' @param record_id_col Column name for birth county identifier
 #' @param format_ids Logical. Whether to apply smart identifier formatting.
-#'   If TRUE (default), numeric FIPS-like codes (1-5 digits) are zero-padded,
-#'   while alphanumeric identifiers are preserved unchanged.
+#'   If TRUE (default), each identifier is formatted on its own: whole numbers
+#'   from 1 to 99999 are zero-padded to five digits, other numbers are written
+#'   in full, text identifiers are kept unchanged, and NA stays NA.
 #' @return Processed birth data frame
 #'
 #' @keywords internal
@@ -184,20 +228,23 @@ load_and_process_birth_data <- function(
   record_id_col,
   format_ids = TRUE
 ) {
-  # Load birth data
+  # Load birth data. Empty fields are missing values: by default fread() reads
+  # an empty field in a text column as "", which would then be a category.
   births <- data.table::fread(
     birth_data_txt,
     header = TRUE,
-    nThread = parallel::detectCores()
+    na.strings = c("", "NA")
   )
 
-  # Select specified columns if provided
+  # Select specified columns if provided. The identifier is needed to match
+  # exposures, and the RUCC code to create `rural`, so both are always kept.
   if (!is.null(columns_to_select)) {
+    columns_to_select <- union(columns_to_select, c(record_id_col, rucc_col))
     births <- births %>% dplyr::select(dplyr::all_of(columns_to_select))
   }
 
-  # Create rural indicator if RUCC column exists
-  if (!is.null(rucc_col) && rucc_col %in% names(births)) {
+  # Create rural indicator: nonmetro RUCC codes 4-9
+  if (!is.null(rucc_col)) {
     births <- births %>%
       dplyr::mutate(rural = .data[[rucc_col]] > 3)
   }
@@ -213,10 +260,15 @@ load_and_process_birth_data <- function(
   return(births)
 }
 
-#' Calculate Concentration Lognormal Parameters
+#' Add Missing Concentration Lognormal Parameters
 #'
-#' Automatically calculates lognormal parameters (meanlog, sdlog) from raw
-#' concentration values if the lognormal columns don't exist.
+#' Adds the lognormal parameter columns that the concentration data lack. A
+#' missing meanlog column is calculated from the raw concentrations in
+#' `conc_raw_col`. A missing sdlog column is set to the constant
+#' `default_sdlog`: only the meanlog is derived from the data. Existing columns
+#' are kept as they are, and an existing meanlog column takes precedence over
+#' `conc_raw_col`, with a message (or a warning, if that column is entirely
+#' missing, since then no unit has a measured concentration).
 #'
 #' The meanlog is `log(concentration + 0.1)`, so a measured concentration of
 #' 0 gives `log(0.1)`. Missing and negative concentrations give an `NA`
@@ -239,8 +291,28 @@ calculate_conc_lognormal_params <- function(
   default_sdlog = 1.0
 ) {
   # Check if lognormal columns already exist
- has_meanlog <- conc_mean_col %in% names(datmatx_conc)
- has_sdlog <- conc_sd_col %in% names(datmatx_conc)
+  has_meanlog <- conc_mean_col %in% names(datmatx_conc)
+  has_sdlog <- conc_sd_col %in% names(datmatx_conc)
+
+  # An existing meanlog column takes precedence over conc_raw_col, so say when
+  # conc_raw_col is not used
+  if (has_meanlog && !is.null(conc_raw_col)) {
+    if (all(is.na(datmatx_conc[[conc_mean_col]]))) {
+      warning(
+        "Concentration lognormal meanlog column '", conc_mean_col,
+        "' is present but entirely missing, so no unit has a measured ",
+        "concentration. conc_raw_col '", conc_raw_col, "' is used only when ",
+        "that column is absent; remove the column to calculate the meanlog ",
+        "from '", conc_raw_col, "'.",
+        call. = FALSE
+      )
+    } else {
+      message(
+        "Using the existing lognormal meanlog column '", conc_mean_col,
+        "'; conc_raw_col '", conc_raw_col, "' is not used."
+      )
+    }
+  }
 
   # If both columns exist, return as-is
   if (has_meanlog && has_sdlog) {
@@ -321,6 +393,17 @@ calculate_conc_lognormal_params <- function(
 #' `id_col`, that assumption is verified here rather than assumed: a differing
 #' row order is corrected, and a differing set of identifiers is an error.
 #'
+#' A unit may have several rows in the probability data, for example one per
+#' grid cell. The concentration data must then repeat that unit's row once per
+#' probability row, in the same order. A concentration file with one row per
+#' unit, as [prepare_conc_data()] produces, therefore does not fit cell-level
+#' probability data; the error names the units whose row counts differ.
+#'
+#' Every unit needs rows in both tables. The error names the units missing
+#' from either table; a unit without a measurement needs a concentration row
+#' with empty measurement columns, so that it uses the modeled probabilities
+#' alone.
+#'
 #' @param datmatx_prob Probability data frame
 #' @param datmatx_conc Concentration data frame
 #' @param id_col Column name of the shared identifier. If `NULL`, or absent from
@@ -331,14 +414,33 @@ calculate_conc_lognormal_params <- function(
 #'
 #' @keywords internal
 validate_data_alignment <- function(datmatx_prob, datmatx_conc, id_col = NULL) {
+  has_ids <- !is.null(id_col) &&
+    id_col %in% names(datmatx_prob) &&
+    id_col %in% names(datmatx_conc)
+  if (has_ids) {
+    prob_ids <- as.character(datmatx_prob[[id_col]])
+    conc_ids <- as.character(datmatx_conc[[id_col]])
+  }
+
   if (nrow(datmatx_prob) != nrow(datmatx_conc)) {
-    stop("Probability and concentration data files have different numbers of rows.")
+    stop(
+      "Probability and concentration data files have different numbers of ",
+      "rows (", nrow(datmatx_prob), " and ", nrow(datmatx_conc), ").",
+      if (has_ids) {
+        describe_id_mismatch(prob_ids, conc_ids, id_col)
+      } else {
+        paste0(
+          " The files are combined row by row, so they need the same units, ",
+          "and a unit with several rows in the probability data (for ",
+          "example, one per grid cell) needs its concentration row repeated ",
+          "once per row, in the same order."
+        )
+      }
+    )
   }
 
   # Without a shared identifier the tables can only be paired positionally.
-  if (is.null(id_col) ||
-        !id_col %in% names(datmatx_prob) ||
-        !id_col %in% names(datmatx_conc)) {
+  if (!has_ids) {
     warning(
       "Cannot verify that the probability and concentration data describe the ",
       "same units in the same order: ",
@@ -353,9 +455,6 @@ validate_data_alignment <- function(datmatx_prob, datmatx_conc, id_col = NULL) {
     return(datmatx_conc)
   }
 
-  prob_ids <- as.character(datmatx_prob[[id_col]])
-  conc_ids <- as.character(datmatx_conc[[id_col]])
-
   # Already aligned - the common case, and the only one that tolerates
   # repeated identifiers (multiple cells per unit).
   if (identical(prob_ids, conc_ids)) {
@@ -363,22 +462,33 @@ validate_data_alignment <- function(datmatx_prob, datmatx_conc, id_col = NULL) {
   }
 
   if (!setequal(prob_ids, conc_ids)) {
-    only_prob <- setdiff(prob_ids, conc_ids)
-    only_conc <- setdiff(conc_ids, prob_ids)
     stop(
       "Probability and concentration data cover different units of '", id_col,
-      "'. Present only in the probability data: ",
-      format_id_sample(only_prob), ". Present only in the concentration data: ",
-      format_id_sample(only_conc), "."
+      "'.", describe_id_mismatch(prob_ids, conc_ids, id_col)
     )
   }
 
-  # Same identifiers, different order. Repeated identifiers make the pairing
-  # ambiguous (which cell of a unit belongs to which), so refuse to guess.
-  if (anyDuplicated(prob_ids) || anyDuplicated(conc_ids)) {
+  # Same identifiers, but repeated a different number of times: no order of
+  # the rows pairs them, so sorting cannot help.
+  count_mismatch <- id_count_mismatch(prob_ids, conc_ids)
+  if (length(count_mismatch) > 0) {
+    stop(
+      "Probability and concentration data repeat some '", id_col, "' values ",
+      "a different number of times, so their rows cannot be paired. Rows per ",
+      "value (probability vs concentration data): ",
+      format_id_sample(count_mismatch), ". A unit with several rows in the ",
+      "probability data needs its concentration row repeated once per row, ",
+      "in the same order."
+    )
+  }
+
+  # Same identifiers and counts, different order. Repeated identifiers make
+  # the pairing ambiguous (which cell of a unit belongs to which), so refuse to
+  # guess. With equal counts, both files repeat the same identifiers.
+  if (anyDuplicated(prob_ids)) {
     stop(
       "Probability and concentration data contain the same '", id_col,
-      "' values in a different row order, and at least one file repeats ",
+      "' values in a different row order, and both files repeat ",
       "identifiers, so the rows cannot be paired unambiguously. Sort both ",
       "files into the same order before calling this function."
     )
@@ -388,8 +498,87 @@ validate_data_alignment <- function(datmatx_prob, datmatx_conc, id_col = NULL) {
     "Concentration data row order differs from probability data; ",
     "reordering it to match on '", id_col, "'."
   )
+  # Compute the row index outside `[`: a data.table evaluates a call in `i`
+  # among its own columns, so a column named like a local variable (e.g.
+  # 'conc_ids') would replace it. A single symbol is evaluated in this scope.
+  row_index <- match(prob_ids, conc_ids)
   # drop = FALSE so a single-column data.frame is not simplified to a vector.
-  datmatx_conc[match(prob_ids, conc_ids), , drop = FALSE]
+  datmatx_conc[row_index, , drop = FALSE]
+}
+
+#' Identifiers Whose Row Counts Differ Between Two Tables
+#'
+#' @param prob_ids,conc_ids Character vectors of identifiers, one per row.
+#' @return Character vector with one entry per identifier whose number of rows
+#'   differs, in the form `"id (rows in prob_ids vs rows in conc_ids)"`; empty
+#'   if every identifier has the same number of rows in both.
+#'
+#' @keywords internal
+id_count_mismatch <- function(prob_ids, conc_ids) {
+  ids <- unique(c(prob_ids, conc_ids))
+  n_prob <- tabulate(match(prob_ids, ids), nbins = length(ids))
+  n_conc <- tabulate(match(conc_ids, ids), nbins = length(ids))
+  differ <- n_prob != n_conc
+  sprintf("%s (%d vs %d)", ids[differ], n_prob[differ], n_conc[differ])
+}
+
+#' Describe Why Two Identifier Columns Do Not Pair Up
+#'
+#' Explains, for the error of [validate_data_alignment()], which identifiers
+#' keep the probability and concentration data from being combined row by
+#' row, and what to do about each kind.
+#'
+#' @param prob_ids,conc_ids Character vectors of identifiers, one per row of
+#'   the probability and of the concentration data.
+#' @param id_col Name of the identifier column, for the message.
+#' @return A string that starts with a space, or `""` if every identifier has
+#'   the same number of rows in both. It names the identifiers missing from
+#'   the concentration data (a unit without a measurement needs a row with
+#'   empty measurement columns), those missing from the probability data, and
+#'   those present in both with different numbers of rows (a unit with several
+#'   probability rows, such as grid cells, needs its concentration row
+#'   repeated once per row).
+#'
+#' @keywords internal
+describe_id_mismatch <- function(prob_ids, conc_ids, id_col) {
+  ids <- unique(c(prob_ids, conc_ids))
+  n_prob <- tabulate(match(prob_ids, ids), nbins = length(ids))
+  n_conc <- tabulate(match(conc_ids, ids), nbins = length(ids))
+  no_conc <- n_conc == 0
+  no_prob <- n_prob == 0
+  differ <- !no_conc & !no_prob & n_prob != n_conc
+  paste0(
+    if (any(no_conc)) {
+      paste0(
+        " Missing from the concentration data: ",
+        format_id_sample(ids[no_conc]), ". Both files need the same units: ",
+        "give a unit without a measurement a concentration row with empty ",
+        "measurement columns (one per probability row), so that it uses the ",
+        "modeled probabilities alone."
+      )
+    },
+    if (any(no_prob)) {
+      paste0(
+        " Missing from the probability data: ",
+        format_id_sample(ids[no_prob]), ". Both files need the same units: ",
+        "remove those concentration rows, or add the units to the ",
+        "probability data."
+      )
+    },
+    if (any(differ)) {
+      paste0(
+        " Rows per '", id_col, "' value (probability vs concentration ",
+        "data) differ for: ",
+        format_id_sample(sprintf(
+          "%s (%d vs %d)", ids[differ], n_prob[differ], n_conc[differ]
+        )),
+        ". The files are combined row by row, so a unit with several rows in ",
+        "the probability data (for example, one per grid cell) needs its ",
+        "concentration row repeated once per row, in the same order."
+      )
+    },
+    collapse = ""
+  )
 }
 
 #' Format a Sample of Identifiers for an Error Message
@@ -518,10 +707,32 @@ convert_conc_to_multinomial <- function(
 
 #' Create Weighted Probability Matrix
 #'
+#' Combines the modeled and measured probabilities of each row, weighted by
+#' the share of the population using private wells:
+#' `pwell / 100 * modeled + (1 - pwell / 100) * measured`, where `pwell` is
+#' the row's `pwell_col` value, a percentage from 0 to 100.
+#'
+#' A probability row with any missing value is missing as a whole. Rows that
+#' cannot be combined use the complete source alone:
+#' \itemize{
+#'   \item a missing measured row (no concentration, or a missing meanlog or
+#'     sdlog) gives the modeled probabilities alone;
+#'   \item a missing modeled row gives the measured probabilities alone
+#'     ([load_and_process_exposure_data()] then sets the row to `NA` if
+#'     another row of its unit has modeled probabilities, so that only a unit
+#'     without any modeled row uses the measured probabilities alone);
+#'   \item if both rows are complete but the `pwell_col` value is missing,
+#'     the modeled probabilities are used alone, with a warning;
+#'   \item if both rows are missing, the combined row is `NA`:
+#'     [impute_exposure()] leaves it out of its unit, and reports a unit
+#'     without any other valid row as having no valid probability vector.
+#' }
+#'
 #' @param rasterprob_model Modeled probability matrix
 #' @param rasterprob_conc Concentration-derived probability matrix
 #' @param datmatx_conc Concentration data frame
-#' @param pwell_col Column name for private well percentage
+#' @param pwell_col Column name for the percentage (0-100) of the population
+#'   using private wells, which is the weight of the modeled probabilities
 #' @return Combined weighted probability matrix
 #'
 #' @keywords internal
@@ -537,12 +748,24 @@ create_weighted_prob_matrix <- function(
   # Element-wise multiplication and addition for final weighted probability
   result <- (rasterprob_model * w_private) + (rasterprob_conc * w_public)
 
-  # Handle NA values in concentration probabilities by falling back to model probabilities
-  # This happens when concentration meanlog/sdlog are NA
-  na_rows <- which(apply(result, 1, function(x) any(is.na(x))))
-  if (length(na_rows) > 0) {
-    result[na_rows, ] <- rasterprob_model[na_rows, , drop = FALSE]
+  # A probability row with any NA is missing as a whole. Rows that cannot be
+  # combined use the complete source alone, or stay NA if neither is complete.
+  model_ok <- rowSums(is.na(rasterprob_model)) == 0
+  conc_ok <- rowSums(is.na(rasterprob_conc)) == 0
+  no_weight <- model_ok & conc_ok & is.na(w_private)
+  if (any(no_weight)) {
+    warning(
+      "pwell_col '", pwell_col, "' is missing for ", sum(no_weight),
+      " row(s) that have both modeled and measured probabilities. Those ",
+      "rows use the modeled probabilities alone.",
+      call. = FALSE
+    )
   }
+  use_model <- model_ok & (!conc_ok | is.na(w_private))
+  use_conc <- !model_ok & conc_ok
+  result[use_model, ] <- rasterprob_model[use_model, , drop = FALSE]
+  result[use_conc, ] <- rasterprob_conc[use_conc, , drop = FALSE]
+  result[!model_ok & !conc_ok, ] <- NA_real_
 
   return(result)
 }
@@ -550,9 +773,18 @@ create_weighted_prob_matrix <- function(
 
 #' Generate Default Concentration Cutoffs Based on Probability Categories
 #'
+#' Used when `conc_cutoffs` is `NULL`. The schemes are fixed values on the
+#' arsenic scale, in ug/L: `c(5)` for 2 categories, `c(5, 10)` for 3,
+#' `c(2.5, 5, 10)` for 4, `c(1, 5, 10, 20)` for 5, `c(1, 3, 5, 10, 20)` for 6
+#' and `c(1, 2.5, 5, 7.5, 10, 20)` for 7. From 8 categories, the cutoffs are
+#' spaced logarithmically from 0.5 to 50 ([generate_logarithmic_cutoffs()]).
+#' They are not meaningful for other contaminants or units (for example PM2.5
+#' in ug/m3 or nitrate in mg/L): supply `conc_cutoffs` for those. Either way,
+#' `cat_label` needs one label per category.
+#'
 #' @param n_categories Number of probability categories
 #' @return Numeric vector of concentration cutoffs
-#' 
+#'
 #' @keywords internal
 generate_default_conc_cutoffs <- function(n_categories) {
 
@@ -578,9 +810,13 @@ generate_default_conc_cutoffs <- function(n_categories) {
 
 #' Generate Logarithmic Cutoffs for Unusual Category Counts
 #'
+#' The cutoffs are rounded to one decimal place, or to as many more as needed
+#' to keep them distinct (from 37 categories, one decimal place would merge
+#' neighbouring cutoffs into zero-width categories).
+#'
 #' @param n_categories Number of categories
 #' @return Numeric vector of logarithmically spaced cutoffs
-#' 
+#'
 #' @keywords internal
 generate_logarithmic_cutoffs <- function(n_categories) {
 
@@ -600,8 +836,12 @@ generate_logarithmic_cutoffs <- function(n_categories) {
   )
   cutoffs <- exp(log_cutoffs)
 
-  # Round to reasonable precision
-  cutoffs <- round(cutoffs, 1)
+  # Round to reasonable precision, keeping the cutoffs distinct
+  digits <- 1
+  while (anyDuplicated(round(cutoffs, digits))) {
+    digits <- digits + 1
+  }
+  cutoffs <- round(cutoffs, digits)
 
   return(cutoffs)
 }

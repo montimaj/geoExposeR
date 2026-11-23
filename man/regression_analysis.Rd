@@ -19,7 +19,9 @@ regression_analysis(
 \item{births}{A data frame containing the birth data with imputation
 identifiers.}
 
-\item{targets}{A character vector of target variables (health outcomes).}
+\item{targets}{A character vector of target variables (health outcomes).
+Names that are not syntactic R names (e.g. \code{"Birth Weight"}) are quoted
+in the model formula.}
 
 \item{cat_label}{A character vector of exposure categories (excluding
 reference).}
@@ -45,8 +47,13 @@ random-/mixed-effects), a \code{\link[stats:family]{stats::family()}} object, or
 function. When non-\code{NULL}, generalized models are fitted.}
 }
 \value{
-A named list of data frames with pooled regression results for each
-target.
+A named list with one element per target: a data frame of pooled
+results for the exposure terms, whose \code{term} column holds the category
+labels (\code{cat_label}), or \code{NULL} (with a warning) when no exposure
+coefficient is estimated in any of the target's models, for example
+because the exposure is aliased with a unit-level term such as a fixed
+effect of the exposure units. Each data frame is also written, as
+returned, to \verb{<target>_pooled_results.csv} in \code{output_dir}.
 }
 \description{
 This function performs regression analysis on multiply imputed data and pools
@@ -73,5 +80,22 @@ regression (\code{model_family = "multinomial"}): fixed-effects fits use
 \code{\link[mclogit:mblogit]{mclogit::mblogit()}}. Multinomial results include a \code{y.level} column
 identifying the outcome category (relative to the reference level) that each
 pooled estimate refers to.
+
+An imputed dataset in which the records the model uses fall in fewer than
+two exposure categories has no exposure contrast. It is skipped with a
+warning (see \code{\link[=drop_single_category_datasets]{drop_single_category_datasets()}}), and the exposure terms are
+pooled over the remaining datasets.
+
+Categorical targets are converted to factors before fitting: a character
+target of a \code{"binomial"} or \code{"quasibinomial"} model, and any non-factor
+target (character, integer or logical codes) of a multinomial model, as
+\code{\link[nnet:multinom]{nnet::multinom()}} already does for fixed effects. The first level in
+sorted order is the reference outcome. A binomial target with more than two
+categories among the records the model uses stops the analysis, because the
+model would contrast the first category with all the others combined.
+
+The exposure coefficients are found by the names the model gives the
+exposure factor, \verb{as.factor(<exposure_level_col>)<category>}, so
+\code{regression_formula} must write the exposure that way.
 }
 \keyword{internal}

@@ -18,17 +18,36 @@
 #'        (model_family = "multinomial", nnet::multinom)
 #'
 #' Categorical outcomes are handled directly:
-#'   - A two-level character column such as "high"/"normal" (as it is read from
-#'     a text file) is coerced to a factor automatically before fitting, and a
-#'     0/1 indicator works as-is.
-#'   - A column with three or more categories (e.g. "normal"/"elevated"/"stage2")
-#'     is modeled with multinomial logistic regression. Multinomial results gain
-#'     a `y.level` column naming the outcome category (relative to the reference
-#'     level) that each estimate refers to.
+#'   - A two-level character column (as it is read from a text file) is
+#'     coerced to a factor automatically before fitting, and a 0/1 indicator
+#'     works as-is. The factor levels are sorted alphabetically and the first
+#'     is the reference (non-event) level, so labels "high"/"normal" would
+#'     model the odds of "normal", with the opposite sign to a 0/1 coding of
+#'     the same outcome. This example therefore writes "0_normal"/"1_high".
+#'   - A column with three or more categories is modeled with multinomial
+#'     logistic regression. Multinomial results gain a `y.level` column naming
+#'     the outcome category (relative to the reference level) that each
+#'     estimate refers to. With "normal"/"elevated"/"stage2", "elevated" would
+#'     be the reference, so this example writes "0_normal"/"1_elevated"/
+#'     "2_stage2".
 #'
-#' Data come from examples/input_data/ (the Dominion arsenic example), which
+#' Data come from examples/input_data/ (the bundled arsenic example), which
 #' ships a continuous outcome (SBP). We derive the additional continuous and
 #' categorical outcomes used here for demonstration purposes.
+#'
+#' NOTE ON THE CATEGORICAL RESULTS
+#' ------------------------------------------------------------------------------
+#' The bundled data are too sparse for the logistic and multinomial models, so
+#' their estimates must not be interpreted: they only show that the code runs.
+#' Most of the 50 counties are almost certainly below 5 ug/L, so each imputed
+#' dataset puts only 1 to 4 counties (4 to 35 records) in each of the 5-10 and
+#' 10+ categories, with few or no outcome events. The fits show
+#' (quasi-)complete separation: glm.fit warns "fitted probabilities
+#' numerically 0 or 1", and the standard errors are huge. The results below
+#' flag such estimates (se.mi above 5 on the log-odds scale). For binary and
+#' multi-category outcomes on data that support them, see the simulated cohort
+#' examples, examples/run_simulated_*.R, described in
+#' examples/simulated/README.md.
 #'
 #' Author: Dr. Sayantan Majumdar (sayantan.majumdar@dri.edu)
 #' =============================================================================
@@ -74,11 +93,13 @@ stopifnot(
 #     - DBP            : diastolic blood pressure (mmHg), synthesised from SBP
 #     - MAP_est        : mean arterial pressure (mmHg), MAP = DBP + 1/3(SBP-DBP)
 #   Categorical outcomes (logistic fixed effects):
-#     - bp_category    : a TWO-LEVEL CHARACTER label, "high" vs "normal"
+#     - bp_category    : a TWO-LEVEL CHARACTER label, "1_high" vs "0_normal"
 #                        (high if SBP >= 140 OR DBP >= 90). Stored as text on
 #                        disk to show that character categorical outcomes work.
 #     - hypertension   : a 0/1 indicator using the ACC/AHA 2017 thresholds
 #                        (1 if SBP >= 130 OR DBP >= 80), the numeric form.
+#   Multi-level categorical outcome (multinomial fixed effects):
+#     - bp_stage       : "0_normal" / "1_elevated" / "2_stage2", stored as text
 demographics <- data.table::fread(demographics_data_path)
 
 set.seed(12345)
@@ -98,11 +119,14 @@ demographics$MAP_est <- round(
     stats::rnorm(nrow(demographics), 0, 4)
 )
 
-# Two-level CHARACTER label ("high"/"normal"); "high" follows the stage-2
+# Two-level CHARACTER label ("1_high"/"0_normal"); "high" follows the stage-2
 # thresholds (SBP >= 140 OR DBP >= 90). Stored as text on disk to show that
-# character categorical outcomes are handled.
+# character categorical outcomes are handled. The package sorts the labels
+# alphabetically and treats the first as the reference (non-event), so the
+# numeric prefixes make the model give the log-odds of "1_high"; with plain
+# "high"/"normal", "high" would be the reference and the signs would flip.
 demographics$bp_category <- ifelse(
-  demographics$SBP >= 140 | demographics$DBP >= 90, "high", "normal"
+  demographics$SBP >= 140 | demographics$DBP >= 90, "1_high", "0_normal"
 )
 
 # 0/1 indicator using the ACC/AHA 2017 hypertension thresholds
@@ -111,14 +135,16 @@ demographics$hypertension <- as.integer(
   demographics$SBP >= 130 | demographics$DBP >= 80
 )
 
-# Multi-level (3-category) DBP-aware label stored as text:
-#   stage2   : SBP >= 140 OR DBP >= 90
-#   elevated : SBP >= 120 OR DBP >= 80 (but not stage2)
-#   normal   : otherwise
+# Multi-level (3-category) DBP-aware label stored as text, with numeric
+# prefixes so that "0_normal" sorts first and is the reference outcome:
+#   2_stage2   : SBP >= 140 OR DBP >= 90
+#   1_elevated : SBP >= 120 OR DBP >= 80 (but not stage2): elevated or
+#                stage 1 under ACC/AHA 2017
+#   0_normal   : otherwise
 demographics$bp_stage <- ifelse(
-  demographics$SBP >= 140 | demographics$DBP >= 90, "stage2",
+  demographics$SBP >= 140 | demographics$DBP >= 90, "2_stage2",
   ifelse(
-    demographics$SBP >= 120 | demographics$DBP >= 80, "elevated", "normal"
+    demographics$SBP >= 120 | demographics$DBP >= 80, "1_elevated", "0_normal"
   )
 )
 
@@ -134,9 +160,9 @@ cat("Outcome columns written:",
     ),
     "\n")
 cat("  DBP/MAP_est are continuous; bp_category is character",
-    "('high'/'normal');\n")
+    "('0_normal'/'1_high');\n")
 cat("  hypertension is 0/1; bp_stage is 3-level",
-    "('normal'/'elevated'/'stage2').\n\n")
+    "('0_normal'/'1_elevated'/'2_stage2').\n\n")
 
 # ==============================================================================
 # Step 4: Shared Analysis Parameters
@@ -151,8 +177,8 @@ seed <- 12345
 # enters as an ordinary fixed covariate (via as.factor()).
 fixed_formula <- "~ as.factor(ExposureLevel) + as.factor(age_decade)"
 
-# Helper wrapping the constant arguments so the two calls below differ only in
-# their target set and model_family.
+# Helper wrapping the constant arguments so the three calls below differ only
+# in their target set and model_family.
 run_fixed <- function(targets, model_family, results_subdir) {
   perform_sensitivity_analysis(
     ndraws = ndraws,
@@ -227,7 +253,7 @@ categorical_results <- tryCatch(
 # ==============================================================================
 cat("\n=====================================================\n")
 cat("Multinomial fixed-effects model for a MULTI-LEVEL outcome\n")
-cat("  target       = bp_stage ('normal'/'elevated'/'stage2')\n")
+cat("  target       = bp_stage ('0_normal'/'1_elevated'/'2_stage2')\n")
 cat("  model_type   = fixed,  model_family = multinomial (nnet::multinom)\n")
 cat("-----------------------------------------------------\n")
 
@@ -252,19 +278,39 @@ cat("\n=====================================================\n")
 cat("Pooled fixed-effects results across all targets\n")
 cat("=====================================================\n")
 for (target in names(all_results)) {
-  scale_note <- if (target %in% c("SBP", "DBP", "MAP_est")) {
+  is_continuous <- target %in% c("SBP", "DBP", "MAP_est")
+  scale_note <- if (is_continuous) {
     "difference in the outcome vs reference exposure (<5)"
   } else if (target == "bp_stage") {
     paste(
       "log-odds ratio for each outcome category (y.level) vs the reference",
-      "category, comparing each exposure level to the reference exposure (<5)"
+      "outcome category, comparing each exposure level to the reference",
+      "exposure (<5)"
     )
   } else {
-    "log-odds ratio vs reference exposure (<5); exp(q.mi) = odds ratio"
+    paste(
+      "log-odds ratio of the second outcome level vs the reference level,",
+      "comparing each exposure level to the reference exposure (<5);",
+      "exp(q.mi) = odds ratio"
+    )
   }
   cat("\nTarget:", target, "\n")
   cat("  Interpretation of q.mi:", scale_note, "\n")
+  if (!is_continuous) {
+    # The package converts the outcome with factor(), which sorts its values;
+    # the first value is the reference outcome level
+    cat("  Outcome levels (reference first):",
+        paste(sort(unique(demographics[[target]])), collapse = ", "), "\n")
+  }
   print(all_results[[target]])
+  # On the log-odds scale, a pooled standard error above about 5 means the
+  # data hold almost no information on that contrast (separation)
+  n_unstable <- sum(all_results[[target]]$se.mi > 5, na.rm = TRUE)
+  if (!is_continuous && n_unstable > 0) {
+    cat("  CAUTION:", n_unstable, "of", nrow(all_results[[target]]),
+        "estimates have se.mi > 5 (separation in sparse data);",
+        "do not interpret them.\n")
+  }
 }
 
 cat("\nOutput written under:", output_dir, "\n")

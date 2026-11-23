@@ -13,11 +13,18 @@
 #' 
 #' ADAPTATION NOTES:
 #' - Cutoffs are customized for uranium: <15, 15-30, >=30 µg/L
+#' - The health file has one record per county, so the example fits a
+#'   fixed-effects model (model_type = "fixed"); see Step 3
 #'
 #' DATA FILES:
 #'   - prob_uranium.csv: Multinomial probabilities of uranium concentration categories
-#'   - conc_uranium.csv: Uranium concentration data with lognormal parameters
+#'   - conc_uranium.csv: Measured uranium concentrations (raw values, converted
+#'     to lognormal parameters through conc_raw_col)
 #'   - Health_uranium.txt: Kidney function data (eGFR measurements)
+#'
+#' For a participant-level uranium cohort with known true effects (kidney
+#' outcomes), see examples/run_simulated_uranium.R and
+#' examples/simulated/README.md.
 #' 
 #' Author: Dr. Sayantan Majumdar (sayantan.majumdar@dri.edu)
 #' =============================================================================
@@ -82,12 +89,19 @@ targets <- c("eGFR")
 conc_col <- "weighted_uranium"
 
 # Regression formula
-# Model eGFR as function of uranium level
-# Using sex as random effect (categorical variable)
+# Model eGFR as a function of uranium level, adjusted for sex.
+# Health_uranium.txt has one record per county, so there are no repeated
+# observations within a county and a county random intercept, (1 | id),
+# cannot be estimated. A random intercept for sex would estimate a variance
+# from only 2 groups (lme4 reports a singular fit in every imputed dataset),
+# so sex enters as a fixed covariate of a fixed-effects model (stats::lm).
+# With participant-level data nested in counties, use model_type = "mixed"
+# with (1 | id), as in run_geoExposeR_example.R.
+model_type <- "fixed"
 exposure_level_col <- "ExposureLevel"  # This column name is used internally by geoExposeR
 regression_formula <- paste0(
   "~ as.factor(", exposure_level_col, ") + ",
-  "(1 | sex)"
+  "as.factor(sex)"
 )
 
 # Category labels for uranium levels (matching 3 categories from cutoffs)
@@ -100,6 +114,7 @@ cat("Analysis parameters:\n")
 cat("  Uranium cutoffs:", paste(uranium_cutoffs, collapse = ", "), "µg/L\n")
 cat("  Categories: <15 (low), 15-30 (moderate), >=30 (exceeds MCL)\n")
 cat("  Target outcome: eGFR (kidney function)\n")
+cat("  Model:", model_type, "effects,", regression_formula, "\n")
 cat("  Number of imputations:", ndraws, "\n\n")
 
 # ==============================================================================
@@ -119,7 +134,7 @@ results <- perform_sensitivity_analysis(
   
   # Concentration data configuration - auto-convert concentration to lognormal
   conc_raw_col = conc_col,
-  default_sdlog = 0.9,  # Uranium typically shows moderate variance
+  default_sdlog = 0.9,  # Illustrative value (the default is 1.0)
   
   # Custom cutoffs for uranium
   conc_cutoffs = uranium_cutoffs,
@@ -131,12 +146,13 @@ results <- perform_sensitivity_analysis(
   # Column name mappings for uranium data
   id_col = "id",                                    # ID column in prob/conc data
   prob_cols = c("RFCprobC1", "RFCprobC2", "RFCprobC3"),  # Probability columns
-  pop_well_col = "pub_water_pop",                   # Population column
+  pop_well_col = "pub_water_pop",                   # Population column (no effect with one row per county)
   record_id_col = "id",                             # ID column in health data
   pwell_col = "Dom_Pop_Percent",                # Private well percentage
   
   # Regression configuration
   regression_formula = regression_formula,
+  model_type = model_type,
   exposure_level_col = exposure_level_col,
   targets = targets,
   

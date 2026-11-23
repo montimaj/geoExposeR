@@ -19,16 +19,20 @@ format_health_data(
 \item{health_data}{A data frame containing health outcomes and covariates.}
 
 \item{id_col}{Character. Column name containing geographic identifiers
-(e.g., FIPS codes). Default is "FIPS".}
+(e.g., FIPS codes). Default is "FIPS". Identifiers made only of digits
+(e.g., 6001, or "6001" as text) are zero-padded to \code{geoid_digits};
+other identifiers (e.g., "P001") are kept unchanged, and a missing
+identifier stays \code{NA}. The result is written to a column named \code{FIPS}.}
 
 \item{outcome_cols}{Character vector. Column names of health outcome
-variables to include.}
+variables to include (at least one).}
 
 \item{covariate_cols}{Optional character vector. Column names of covariate
 variables to include.}
 
-\item{geoid_digits}{Integer. Number of digits for FIPS code formatting.
-Default is 5 (county level).}
+\item{geoid_digits}{Integer. Number of digits that numeric identifiers are
+zero-padded to. Default is 5 (county level); use 11 for census tracts.
+Longer identifiers are kept unchanged.}
 
 \item{validate}{Logical. Whether to perform validation checks. Default TRUE.}
 
@@ -38,7 +42,9 @@ Default is 5 (county level).}
 "csv". Default is "txt".}
 }
 \value{
-A data.table with properly formatted health outcome data.
+A data.table with the column \code{FIPS} (the formatted identifiers),
+followed by \code{outcome_cols} and the \code{covariate_cols} that exist. \code{id_col}
+itself is not kept unless it is \code{FIPS}.
 }
 \description{
 Formats and validates health outcome data to ensure compatibility with
@@ -47,11 +53,13 @@ geoExposeR's requirements.
 \details{
 The function performs the following operations:
 \itemize{
-\item Formats FIPS codes to specified number of digits with zero-padding
+\item Formats identifiers: numeric codes are zero-padded to
+\code{geoid_digits} digits, and other identifiers are kept unchanged
 \item Validates that outcome columns exist and contain valid data
-\item Standardizes missing value representation to NA
 \item Optionally validates data ranges for common health outcomes
 }
+Values are otherwise kept as they are: missing-value codes such as -9 or
+9999 are not converted to \code{NA}.
 }
 \examples{
 \dontrun{

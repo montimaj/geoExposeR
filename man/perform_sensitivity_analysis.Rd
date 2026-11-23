@@ -49,10 +49,21 @@ probabilities of exposure levels (e.g., from predictive models).}
 \item{conc_data_csv}{A file path to the CSV containing measured concentration
 lognormal parameters and the percentage of private well users.}
 
-\item{birth_data_txt}{A file path to the text file containing the birth data.}
+\item{birth_data_txt}{A file path to the health (birth) data: a delimited
+text file (\code{.txt} or \code{.csv}) with one record per row. The columns loaded
+from it (see \code{columns_to_select}) must not include one named
+\code{exposure_level_col} or \code{.id}, which the analysis creates.}
 
-\item{regression_formula}{A string or formula object for the regression
-model. For fixed-effects models (\code{model_type = "fixed"}) the formula must
+\item{regression_formula}{Required. A one-sided formula for the right-hand
+side of the regression model, as a string (e.g.
+\code{"~ as.factor(ExposureLevel) + MAGE_R + (1 | FIPS)"}) or a formula object;
+each variable in \code{targets} is used as the response (a formula object's
+response, if any, is replaced). The formula must include the exposure
+written as \verb{as.factor(<exposure_level_col>)} (not \code{factor()} or the bare
+column name), because the pooled exposure effects are read from the
+coefficients of that term, and it must keep the intercept (no \code{- 1} or
+\code{+ 0}), because those effects are contrasts with \code{drop_cat_label_ref}.
+For fixed-effects models (\code{model_type = "fixed"}) the formula must
 not contain random-effects terms; for random- and mixed-effects models it
 must contain at least one random-effects term such as \code{(1 | group)}.}
 
@@ -80,27 +91,37 @@ for \code{model_type = "fixed"}, otherwise \code{\link[lme4:glmer]{lme4::glmer()
 \code{"multinomial"} for multi-level categorical outcomes (fitted with
 \code{\link[nnet:multinom]{nnet::multinom()}} for \code{model_type = "fixed"}, or \code{\link[mclogit:mblogit]{mclogit::mblogit()}} for
 \code{"random"}/\code{"mixed"}); the pooled results gain a \code{y.level} column
-identifying the outcome category. Categorical outcomes supplied as
-character columns are coerced to factors automatically for \code{"binomial"}
-and \code{"multinomial"}.}
+identifying the outcome category. Character outcomes are converted to
+factors for \code{"binomial"} and \code{"quasibinomial"} models, and any outcome
+that is not a factor (character, integer or logical) is converted for
+\code{"multinomial"}. The first level, in alphabetical order for text, is the
+reference category. A binomial outcome with more than two categories among
+the records used is an error.}
 
 \item{targets}{A character vector of the dependent variables (health
-outcomes) for the regression analysis. Defaults to c("OEGEST", "BWT").}
+outcomes) for the regression analysis: columns of the health data.
+Defaults to c("OEGEST", "BWT").}
 
 \item{impute_vars}{A character vector of column names to be imputed using
 MICE. If NULL, no additional imputation is performed. Defaults to NULL.}
 
 \item{cat_label}{A character vector of labels for the exposure
-concentration categories. Defaults to c("<5", "5-10", "10+").}
+concentration categories, one per column of \code{prob_cols}, in the same
+order. Defaults to c("<5", "5-10", "10+").}
 
-\item{drop_cat_label_ref}{A character vector of exposure categories to be
-used as the reference level in the regression. Defaults to c("<5").}
+\item{drop_cat_label_ref}{A single label from \code{cat_label}: the reference
+category of the exposure contrasts in the regression. Defaults to "<5".}
 
 \item{columns_to_select}{A character vector of column names to be selected
-from the birth data. If NULL, all columns are used.}
+from the birth data. If NULL, all columns are used. \code{record_id_col} and
+\code{rucc_col} (if set) are always kept; the selection must include the
+targets and the variables of \code{regression_formula}. A column of the file
+named \code{exposure_level_col} or \code{.id} can be left out this way.}
 
 \item{rucc_col}{A character string specifying the column name for the
-Rural-Urban Continuum Code. Defaults to NULL.}
+Rural-Urban Continuum Code. When set, a logical column \code{rural}
+(\code{RUCC > 3}, the nonmetro codes 4 to 9) is added to the health data, for
+use in \code{regression_formula}. Defaults to NULL.}
 
 \item{id_col}{A character string specifying the column name for the
 Geographic Identifier in the exposure data. Supports any identifier format
@@ -109,16 +130,28 @@ specific IDs. The only requirement is that identifiers match between
 datasets. Defaults to "GEOID10".}
 
 \item{prob_cols}{A character vector of column names from the probability data
-for the exposure probability categories. Defaults to
-c("prob_C1", "prob_C2", "prob_C3").}
+for the exposure probability categories, from the lowest to the highest
+concentration category. The values must be probabilities between 0 and 1.
+Defaults to c("prob_C1", "prob_C2", "prob_C3").}
 
 \item{conc_cutoffs}{A numeric vector of cutoffs for categorizing exposure
-levels based on concentration data. If NULL, will be automatically determined
-based on number of probability columns. Defaults to c(5, 10)}
+levels based on concentration data, with one value fewer than \code{prob_cols}.
+If NULL, a fixed scheme is chosen from the number of probability columns:
+c(5) for 2 categories, c(5, 10) for 3, c(2.5, 5, 10) for 4,
+c(1, 5, 10, 20) for 5, c(1, 3, 5, 10, 20) for 6, c(1, 2.5, 5, 7.5, 10, 20)
+for 7, and logarithmically spaced values from 0.5 to 50 for more. These
+are arsenic concentrations in micrograms per liter, so give cutoffs
+explicitly for other contaminants, and a \code{cat_label} of matching length.
+Defaults to c(5, 10).}
 
 \item{pop_well_col}{A character string specifying the column name from the
 probability data for the population of well users. Defaults to "Wells_2010".
-This has to be at the same scale as the \code{id_col} and \code{record_id_col}.}
+It weights the rows that share an \code{id_col} value (for example the raster
+cells of one county) when their probabilities are averaged, so it has no
+effect for a unit with a single row; the column is required all the same.
+The values must not be negative (missing values are allowed). For a unit
+with several rows, the concentration data must repeat the unit's row once
+for each of its probability rows, in the same order.}
 
 \item{record_id_col}{A character string specifying the column name for
 the geographic/participant identifier in the health data. Supports any
@@ -127,7 +160,10 @@ Must have matching values with \code{id_col} in the exposure data.
 Defaults to "FIPS".}
 
 \item{exposure_level_col}{A character string for the name of the imputed exposure
-level column. Defaults to "ExposureLevel".}
+level column. Defaults to "ExposureLevel". The health data must not
+already contain a column of this name, unless \code{columns_to_select} leaves
+it out, and \code{regression_formula} must include it as
+\verb{as.factor(<exposure_level_col>)}.}
 
 \item{conc_mean_col}{A character string for the column name of the
 concentration lognormal meanlog parameter. Defaults to "conc_meanlog".
@@ -144,7 +180,9 @@ meanlog/sdlog columns don't exist, lognormal parameters will be calculated
 automatically as: meanlog = log(concentration + 0.1), sdlog = default_sdlog.
 A concentration of 0 gives meanlog = log(0.1). Missing or negative
 concentrations give no meanlog, so those units use the modeled
-probabilities alone; negative values also raise a warning.
+probabilities alone; negative values also raise a warning. The column
+must be numeric: replace non-detect codes such as "<1" or "ND" with
+numbers (for example 0 or half the detection limit) before the analysis.
 Defaults to NULL.}
 
 \item{default_sdlog}{A numeric value for the default lognormal sdlog
@@ -152,40 +190,64 @@ when the sdlog column is not provided. Defaults to 1.0, which is typical
 for environmental concentration data.}
 
 \item{pwell_col}{A character string for the column name of the
-percentage of private well users. Defaults to "PWELL_private_pct".}
+percentage of private well users, from 0 to 100 (a 0-1 fraction must be
+multiplied by 100). It weights the modeled probabilities (private wells)
+against the measured ones (public supply). Defaults to
+"PWELL_private_pct".}
 
-\item{seed}{An integer for setting the random number generator seed for
-reproducibility. Defaults to 12345.}
+\item{seed}{A single whole number for setting the random number generator
+seed for reproducibility. Defaults to 12345. The same seed is passed to
+every \code{\link[mice:mice]{mice::mice()}} call, which reseeds the generator, so each exposure
+draw receives the same covariate imputations unless the data passed to
+mice differ between draws (for example when the exposure column is
+listed in \code{mice_covs}).}
 
-\item{mice_m}{An integer for the number of multiple imputations for
-covariates. Defaults to 1.}
+\item{mice_m}{An integer passed to \code{\link[mice:mice]{mice::mice()}} as \code{m}. Covariates are
+imputed once per exposure draw, from the first of the \code{mice_m} completed
+datasets, so values above 1 add run time but no additional imputations.
+Defaults to 1.}
 
 \item{mice_maxit}{An integer for the maximum number of iterations for mice.
 Defaults to 5.}
 
 \item{mice_method}{A character string specifying the imputation method for
-covariates. Defaults to "pmm" (predictive mean matching).}
+covariates: one of "pmm" (predictive mean matching, the default),
+"logreg", "polyreg", "polr", "mean", "norm", "norm.nob", "norm.boot" or
+"norm.predict".}
 
-\item{mice_covs}{A character vector of column names to be used as
-covariates in the mice imputation process. Defaults to c("pm").
-Make sure these columns exist in the birth data.}
+\item{mice_covs}{A character vector of column names of the health data to
+be used as predictors when imputing \code{impute_vars}. Defaults to c("pm").
+Names absent from the data are ignored, and a variable is not imputed
+(with a warning) when none of them is present. The exposure and the
+outcomes are predictors only if they are listed here.}
 
 \item{apply_imputation_fallback}{Logical indicating whether to apply fallback
 imputation for missing exposure levels. The fallback fills missing
-values with the most common category in the respective dataset. If
-enabled, this fallback will be applied to any missing exposure levels
-after the initial imputation step. Otherwise, it will remove any rows
-with missing exposure levels.}
+values with the most common category in the respective dataset (a tie
+goes to the category that comes first in \code{cat_label}). If enabled, this
+fallback will be applied to any missing exposure levels after the initial
+imputation step. Otherwise, it will remove any rows with missing exposure
+levels.}
 
 \item{format_ids}{Logical indicating whether to apply smart identifier
-formatting. If TRUE (default), numeric FIPS-like codes (1-5 digits) are
-zero-padded to 5 digits for consistency, while alphanumeric identifiers
-(census tracts, participant IDs, etc.) are preserved unchanged. Set to
-FALSE to skip formatting and use identifiers as-is (converted to character).}
+formatting to \code{id_col} and \code{record_id_col}. If TRUE (default), each
+numeric identifier is formatted on its own: a whole number from 1 to
+99999 is zero-padded to 5 digits (FIPS code 6001 becomes "06001"), any
+other number is written in full without scientific notation, and NA stays
+NA. Character identifiers (alphanumeric codes such as participant IDs)
+are used as they are. Set to FALSE to skip formatting and use identifiers
+as-is (converted to character). Records are matched to exposure units on
+the resulting text; a numeric code longer than 5 digits (such as a census
+tract) has lost any leading zero when read, so it matches only if both
+files write it the same way.}
 }
 \value{
-A list of data frames, each containing the pooled regression results
-for a target health outcome.
+A named list with one element per target. Each element is a data
+frame of the pooled regression results for the exposure terms, or NULL
+(with a warning) when no exposure term was estimated for that target.
+That happens when the exposure terms are aliased: all records of a unit
+share its imputed exposure, so a unit-level term in \code{regression_formula},
+such as \verb{as.factor(<record_id_col>)}, is collinear with them.
 }
 \description{
 This function performs a sensitivity analysis to assess the impact of
@@ -217,8 +279,9 @@ results <- perform_sensitivity_analysis(
   regression_formula = "~ as.factor(ExposureLevel) + MAGE_R + rural + (1|FIPS)",
   output_dir = "sensitivity_results/",
   targets = c("OEGEST", "BWT"),
+  rucc_col = "RUCC_2013", # adds the column rural = RUCC_2013 > 3
   impute_vars = c("MAGE_R", "education"),
-  mice_m = 5,
+  mice_covs = c("OEGEST", "BWT"),
   mice_maxit = 10,
   seed = 42
 )

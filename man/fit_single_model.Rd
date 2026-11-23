@@ -16,14 +16,21 @@ fit_single_model(formula, data, model_type, family_obj, is_multinomial = FALSE)
 \item{family_obj}{\code{NULL} for a linear model, or a family object for a
 generalized (non-linear) model.}
 
-\item{is_multinomial}{Logical; if \code{TRUE}, fit a multinomial logistic model
-with \code{\link[nnet:multinom]{nnet::multinom()}} (requires \code{model_type = "fixed"}).}
+\item{is_multinomial}{Logical; if \code{TRUE}, fit a multinomial logistic model:
+\code{\link[nnet:multinom]{nnet::multinom()}} for \code{model_type = "fixed"}, otherwise
+\code{\link[mclogit:mblogit]{mclogit::mblogit()}} (see \code{\link[=fit_multinomial_mixed]{fit_multinomial_mixed()}}).}
 }
 \value{
 A fitted model object.
 }
 \description{
-Dispatches to the appropriate fitting engine based on \code{model_type} and
-whether a generalized \code{family_obj} was supplied.
+Dispatches to the appropriate fitting engine based on \code{model_type}, whether
+a generalized \code{family_obj} was supplied, and \code{is_multinomial}.
+}
+\details{
+The \code{\link[lme4:lmer]{lme4::lmer()}} and \code{\link[lme4:glmer]{lme4::glmer()}} fits use \code{calc.derivs = FALSE},
+which skips lme4's finite-difference gradient and Hessian checks (and their
+convergence warnings). \code{\link[lme4:glmer]{lme4::glmer()}} standard errors then come from the
+model's \code{RX} matrix rather than a finite-difference Hessian.
 }
 \keyword{internal}

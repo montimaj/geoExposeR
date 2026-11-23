@@ -12,7 +12,7 @@
 #'   https://doi.org/10.5066/P90RBJXS.
 #'   Ravalli, F., Yu, Y., Bostick, B. C., Chillrud, S. N., Schilling, K., Basu, A., 
 #'   Navas-Acien, A., Nigra, A. E., 2022, Sociodemographic inequalities in uranium and other metals 
-#'   in community water systems across the USA, 2006-11: a cross-sectional study: a cross-sectional study. 
+#'   in community water systems across the USA, 2006-11: a cross-sectional study.
 #'   The Lancet Planetary Health, 6(4), e320–e330.
 #'   https://doi.org/10.1016/S2542-5196(22)00043-2
 #' 
@@ -24,7 +24,11 @@
 #'   5. Running the sensitivity analysis
 #' 
 #' This example uses the same underlying data as run_geoExposeR_example.R
-#' but demonstrates the GeoTIFF → CSV conversion workflow.
+#' but demonstrates the GeoTIFF → CSV conversion workflow. Its estimates
+#' differ from that example's: prepare_conc_data() treats each county value
+#' as a mean and, without a standard deviation in the file, uses half the mean
+#' (sdlog about 0.47), whereas run_geoExposeR_example.R passes the raw values
+#' as conc_raw_col (the value as the median, sdlog = default_sdlog = 1).
 #' 
 #' Author: Dr. Sayantan Majumdar (sayantan.majumdar@dri.edu)
 #' =============================================================================
@@ -185,7 +189,10 @@ boundaries <- sf::st_as_sf(
   geometry = sf::st_sfc(polygons, crs = 4326)
 )
 
-# Add population data
+# Add population data. Stand-in: the example data have no private-well
+# population, so the public-supply population (pub_water_pop) is used under
+# this name. It becomes Wells_2010 (pop_well_col), which the package uses only
+# to weight rows that share an ID; with one row per county, it has no effect.
 boundaries$private_well_pop <- prob_data$pub_water_pop
 
 cat("  Created", nrow(boundaries), "polygon boundaries\n\n")
@@ -202,7 +209,7 @@ prob_rasters <- list(
   gt10 = gt10_path
 )
 
-# Prepare population data
+# Prepare population data (the same stand-in as in Step 4)
 pop_data <- data.frame(
   GEOID = as.character(prob_data$id),
   private_well_pop = prob_data$pub_water_pop
@@ -236,7 +243,11 @@ cat("Step 6: Preparing concentration data...\n")
 conc_raw <- data.table::fread(conc_csv_path)
 
 # Use prepare_conc_data() to convert to lognormal parameters
-# The function outputs columns: GEOID10, conc_meanlog, conc_sdlog, PWELL_private_pct
+# The function outputs columns: GEOID10, conc_meanlog, conc_sdlog,
+# PWELL_private_pct and n_systems, with one row for each of the 50 counties.
+# The 14 counties without a measurement keep their rows, with NA conc_meanlog
+# and conc_sdlog and n_systems 0 (a message gives their number), so that they
+# use the modeled probabilities alone.
 conc_processed <- prepare_conc_data(
   conc_data = conc_raw,
   id_col = "id",
@@ -291,14 +302,24 @@ validation <- validate_prepared_inputs(
 )
 
 if (validation$valid) {
-  cat("  ✓ All inputs validated successfully\n\n")
+  cat("  ✓ All inputs validated successfully\n")
 } else {
   cat("  ✗ Validation issues found:\n")
   for (issue in validation$issues) {
     cat("    -", issue, "\n")
   }
-  cat("\n")
 }
+# Warnings do not make the inputs invalid, but they should be read. None are
+# expected here: both exposure files cover the same 50 counties, because the
+# 14 counties without a measured concentration have rows with empty
+# measurement columns (Step 6).
+if (length(validation$warnings) > 0) {
+  cat("  Validation warnings:\n")
+  for (w in validation$warnings) {
+    cat("    -", w, "\n")
+  }
+}
+cat("\n")
 
 # ==============================================================================
 # Step 9: Run the Sensitivity Analysis
@@ -349,7 +370,11 @@ health_for_analysis[, id := as.integer(id)]
 health_merged_path <- file.path(output_dir, "health_merged.txt")
 data.table::fwrite(health_for_analysis, health_merged_path, sep = "\t")
 
-# Run analysis
+# Run analysis. Two warnings are expected with these data: "conc_sd_col
+# contains NA values" (the 14 unmeasured counties, which use the modeled
+# probabilities alone), and exposure terms pooled over fewer than 5 imputed
+# datasets, because most counties are almost certainly below 5 ug/L and a
+# category is then sometimes drawn for no record.
 results <- tryCatch({
   perform_sensitivity_analysis(
     ndraws = 5,

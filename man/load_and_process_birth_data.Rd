@@ -15,15 +15,21 @@ load_and_process_birth_data(
 \arguments{
 \item{birth_data_txt}{Path to birth data file}
 
-\item{columns_to_select}{Column names to select (NULL for all)}
+\item{columns_to_select}{Column names to keep (NULL keeps all columns).
+\code{record_id_col} and, when given, \code{rucc_col} are always kept, because the
+analysis needs them.}
 
-\item{rucc_col}{Column name for Rural-Urban Continuum Code}
+\item{rucc_col}{Column name for the Rural-Urban Continuum Code, or NULL.
+When given, a logical column \code{rural} is added: \code{TRUE} for nonmetro codes
+(RUCC > 3, i.e. codes 4-9), \code{FALSE} for metro codes 1-3, and \code{NA} where
+the code is missing. Use \code{rural} in \code{regression_formula} to adjust for it.}
 
 \item{record_id_col}{Column name for birth county identifier}
 
 \item{format_ids}{Logical. Whether to apply smart identifier formatting.
-If TRUE (default), numeric FIPS-like codes (1-5 digits) are zero-padded,
-while alphanumeric identifiers are preserved unchanged.}
+If TRUE (default), each identifier is formatted on its own: whole numbers
+from 1 to 99999 are zero-padded to five digits, other numbers are written
+in full, text identifiers are kept unchanged, and NA stays NA.}
 }
 \value{
 Processed birth data frame
@@ -31,5 +37,9 @@ Processed birth data frame
 \description{
 Internal function to load birth data, select columns, create rural indicator,
 and format county identifiers.
+}
+\details{
+Empty fields are read as \code{NA}, like the string \code{"NA"}, so a blank value in
+a text column is a missing value rather than a category named \code{""}.
 }
 \keyword{internal}

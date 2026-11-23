@@ -32,7 +32,8 @@ omitted when no dataset estimates them.}
 \item{target}{Optional name of the outcome, used in that warning.}
 }
 \value{
-Data frame with pooled estimates and confidence intervals. When
+Data frame with pooled estimates and confidence intervals, or \code{NULL}
+when no exposure term is estimable in any dataset. When
 \code{combined_results} contains a \code{y.level} column (multinomial models),
 estimates are pooled per outcome level and the column is retained.
 }

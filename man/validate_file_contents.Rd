@@ -16,10 +16,49 @@ validate_file_contents(
   conc_mean_col,
   conc_sd_col,
   conc_raw_col,
-  pwell_col
+  pwell_col,
+  exposure_level_col = NULL,
+  columns_to_select = NULL
 )
 }
+\arguments{
+\item{birth_data_txt, model_prob_csv, conc_data_csv}{Paths to the health,
+modeled probability and measured concentration files}
+
+\item{rucc_col, record_id_col}{Health-file columns (\code{rucc_col} may be \code{NULL})}
+
+\item{id_col}{Identifier column of both exposure files}
+
+\item{prob_cols}{Probability columns: numbers between 0 and 1}
+
+\item{pop_well_col}{Population column of the probability file: numbers
+that are not negative}
+
+\item{conc_mean_col, conc_sd_col}{Lognormal parameter columns of the
+concentration file, used when present (numbers)}
+
+\item{conc_raw_col}{Raw concentration column, used when \code{conc_mean_col} is
+absent (numbers)}
+
+\item{pwell_col}{Private-well percentage column of the concentration file:
+numbers between 0 and 100}
+
+\item{exposure_level_col}{Name of the exposure column the analysis adds to
+the health data, or \code{NULL} to skip that check}
+
+\item{columns_to_select}{Health-file columns the analysis loads, as in
+\code{\link[=load_and_process_birth_data]{load_and_process_birth_data()}}: with \code{record_id_col} and \code{rucc_col}
+always added, or \code{NULL} for all columns. Only a loaded column named
+\code{exposure_level_col} or \code{.id} is rejected.}
+}
+\value{
+NULL (throws error if validation fails)
+}
 \description{
-Validate File Contents and Column Existence
+Checks that each file has the columns the analysis reads, that the columns
+loaded from the health file do not include one the analysis adds, and that
+the numeric columns of the exposure files hold numbers in their allowed
+ranges. \code{NA} values are allowed in every column. The \code{conc_sd_col} values
+are checked by \code{\link[=validate_conc_lognormal_input]{validate_conc_lognormal_input()}}.
 }
 \keyword{internal}

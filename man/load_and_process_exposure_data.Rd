@@ -26,7 +26,9 @@ load_and_process_exposure_data(
 
 \item{prob_cols}{Column names for exposure probability categories}
 
-\item{pop_well_col}{Column name for population weights}
+\item{pop_well_col}{Column name for population weights. They are used only
+to average several rows that share an \code{id_col} value (for example, the
+grid cells of one county), and have no effect when each unit has one row.}
 
 \item{conc_mean_col}{Column name for concentration lognormal meanlog}
 
@@ -36,7 +38,8 @@ load_and_process_exposure_data(
 
 \item{default_sdlog}{Default sdlog value when not provided (default: 1.0)}
 
-\item{pwell_col}{Column name for private well percentage}
+\item{pwell_col}{Column name for the percentage (0-100) of the population
+using private wells, which is the weight of the modeled probabilities}
 
 \item{id_col}{Column name for geographic identifier}
 
@@ -44,8 +47,9 @@ load_and_process_exposure_data(
 levels based on concentration data}
 
 \item{format_ids}{Logical. Whether to apply smart identifier formatting.
-If TRUE (default), numeric FIPS-like codes (1-5 digits) are zero-padded,
-while alphanumeric identifiers are preserved unchanged.}
+If TRUE (default), each identifier is formatted on its own: whole numbers
+from 1 to 99999 are zero-padded to five digits, other numbers are written
+in full, text identifiers are kept unchanged, and NA stays NA.}
 }
 \value{
 List containing processed exposure data
@@ -56,6 +60,21 @@ concentration lognormal to multinomial, and create weighted combined
 probability matrix.
 }
 \details{
+The two files are combined row by row (see \code{\link[=validate_data_alignment]{validate_data_alignment()}} and
+\code{\link[=create_weighted_prob_matrix]{create_weighted_prob_matrix()}}). A unit may have several rows in the
+probability data, for example one per grid cell. Its concentration row must
+then be repeated once per probability row, and \code{\link[=impute_exposure]{impute_exposure()}} averages
+the unit's rows, weighted by \code{pop_well_col}.
+
+In a unit that has rows with modeled probabilities, a row without them (a
+NoData cell, or a row with a missing category) gets a combined row of
+\code{NA}, so \code{\link[=impute_exposure]{impute_exposure()}} leaves it out whatever its \code{pop_well_col}
+weight, and the unit's probabilities come from its other rows. Only a unit
+without any row of modeled probabilities uses the measured probabilities
+alone (see \code{\link[=create_weighted_prob_matrix]{create_weighted_prob_matrix()}}). Otherwise the concentration
+row that a measured unit repeats for every cell would give each NoData cell
+the measured probabilities alone, weighted by the cell's population.
+
 This function is used within the sensitivity analysis workflow.
 }
 \keyword{internal}

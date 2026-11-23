@@ -24,15 +24,19 @@ imputed}
 
 \item{births}{Original birth data frame}
 
-\item{mice_covs}{Character vector of covariates for MICE}
+\item{mice_covs}{Character vector of covariates for MICE. Names absent
+from a dataset are ignored, and a variable is never used as its own
+covariate.}
 
-\item{mice_m}{Number of MICE imputations}
+\item{mice_m}{Number of MICE imputations; only the first is used (see
+Details)}
 
 \item{mice_maxit}{Maximum MICE iterations}
 
 \item{mice_method}{MICE imputation method}
 
-\item{seed}{Random seed}
+\item{seed}{Random seed passed to every \code{\link[mice:mice]{mice::mice()}} call, or \code{NULL} for
+no seed}
 
 \item{check_birth_cols}{Logical indicating whether to check if
 impute_vars exist in the birth data}
@@ -43,5 +47,30 @@ List of datasets with additional variables imputed
 \description{
 Internal function to impute missing values in additional variables using
 MICE.
+}
+\details{
+Each variable in \code{impute_vars} is imputed separately in every exposure
+draw, by one \code{\link[mice:mice]{mice::mice()}} call on that variable and the \code{mice_covs}
+columns present in the draw. Text (character) columns are converted to
+factors first, so that mice imputes them and uses them as predictors; an
+imputed text variable is written back as text. A variable with no missing
+values in a draw is left as it is.
+
+Two limitations follow from how mice is called:
+\itemize{
+\item Only the first completed dataset of each mice run is used, so the
+covariates are imputed once per exposure draw. \code{mice_m} above 1 adds
+run time but no extra imputations.
+\item mice reseeds the random number generator with \code{seed} on every
+call. When the data passed to mice are the same in every draw (for
+example, when the exposure is not among \code{mice_covs}), every draw gets
+the same imputed values, so the uncertainty of the covariate imputation
+is not propagated.
+}
+
+A warning is raised, once per variable and draw, when no \code{mice_covs}
+column is available, when mice fails, and when missing values remain after
+imputation (for example, when mice drops a variable whose observed values
+are all the same).
 }
 \keyword{internal}

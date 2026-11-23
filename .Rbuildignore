@@ -20,3 +20,6 @@
 ^review$
 ^sensitivity_results$
 ^test_output$
+^tests/testthat/test_output$
+^tests/testthat/sensitivity_results$
+^vignettes/analysis_results$
