@@ -236,12 +236,12 @@ If you downloaded the repository as a ZIP file (e.g., from GitLab or GitHub), yo
 2. **Install from the extracted folder:**
 
 ```r
-# Install devtools if not already installed
-if (!require("devtools")) install.packages("devtools")
+# Install remotes if not already installed
+if (!require("remotes")) install.packages("remotes")
 
 # Install from the local directory
 # Replace the path with the actual path to the extracted folder
-devtools::install_local(
+remotes::install_local(
   path = "/path/to/geoExposeR",  # Path to the extracted package folder
   build_vignettes = TRUE,
   dependencies = TRUE
@@ -255,7 +255,7 @@ library(geoExposeR)
 
 ```r
 # Install directly from the ZIP file
-devtools::install_local(
+remotes::install_local(
   path = "/path/to/geoExposeR.zip",  # Path to the downloaded ZIP file
   build_vignettes = TRUE,
   dependencies = TRUE
@@ -1154,7 +1154,7 @@ The concentration data provides measured contaminant concentration parameters.
 | `conc_sdlog` (or custom via `conc_sd_col`) | Log-scale standard deviation (positive) | No (uses `default_sdlog` if missing) |
 | `PWELL_private_pct` (or custom via `pwell_col`) | Percentage of population using private wells (0-100): the weight of the modeled probabilities, with the rest on the measured ones. Values outside 0-100 are rejected, so multiply a 0-1 fraction by 100 | Yes |
 
-**\*\*Alternative:** If you have raw concentrations instead of lognormal parameters, specify the concentration column via `conc_raw_col` and geoExposeR will automatically convert using: `meanlog = log(concentration + 0.1)` (see Step 2.3 of the [Data Preparation Workflow](#data-preparation-workflow)). The raw column is used only when the file has no `conc_meanlog` column; an existing one takes precedence, with a message. It must hold numbers: replace non-detect codes such as `"<1"` or `"ND"` with numbers (for example 0 or half the detection limit) before the analysis, and leave missing values empty or `NA`.
+**\*\*Alternative:** If you have raw concentrations instead of lognormal parameters, specify the concentration column via `conc_raw_col` and geoExposeR will automatically convert using: `meanlog = log(max(concentration + 0.1, min_concentration))` (see Step 2.3 of the [Data Preparation Workflow](#data-preparation-workflow)). The raw column is used only when the file has no `conc_meanlog` column; an existing one takes precedence, with a message. It must hold numbers: replace non-detect codes such as `"<1"` or `"ND"` with numbers (for example 0 or half the detection limit) before the analysis, and leave missing values empty or `NA`.
 
 #### Missing Exposure Data
 
@@ -1360,7 +1360,7 @@ results <- perform_sensitivity_analysis(
 ```
 
 The package automatically calculates:
-- `meanlog = log(concentration + 0.1)` for concentrations of 0 or more, so a measured 0 gives `log(0.1)`; missing or negative concentrations are set to `NA` (negative values with a warning), and those units use the modeled probabilities alone
+- `meanlog = log(max(concentration + 0.1, min_concentration))` for concentrations of 0 or more, so with the default `min_concentration = 0.1` a measured 0 gives `log(0.1)` (and a larger `min_concentration` floors lower medians); missing or negative concentrations are set to `NA` (negative values with a warning), and those units use the modeled probabilities alone
 - `sdlog` = `default_sdlog` (or from `conc_sd_col` if that column exists)
 
 `conc_raw_col` is used only when the file has no `conc_mean_col` column; if it has one, that column is used, with a message (a warning if the column is empty). The column must be numeric, so replace non-detect codes such as `"<1"` or `"ND"` with numbers first.
@@ -1844,7 +1844,7 @@ This work was supported by the National Heart, Lung, and Blood Institute (R21HL1
 
 ## License
 
-This project is in the public domain under the CC0 1.0 Universal license - see the [LICENSE](https://code.usgs.gov/envirohealth/geoExposeR/-/blob/main/LICENSE) file for details.
+This project is in the public domain under the CC0 1.0 Universal license - see the [LICENSE.md](https://code.usgs.gov/envirohealth/geoExposeR/-/blob/main/LICENSE.md) file for details.
 
 **Version:** 1.2.0 | **Status:** Under active development
 

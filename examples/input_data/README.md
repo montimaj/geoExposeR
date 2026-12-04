@@ -17,7 +17,7 @@ The `run_geoExposeR_*.R` scripts pass these columns to `perform_sensitivity_anal
 | `id_col`, `record_id_col` | `id` (every file) | Integer county codes 1001–1050. With `format_ids = TRUE` (the default) they are matched as the text "01001"–"01050". |
 | `prob_cols` | `RFCprobC1`, `RFCprobC2`, `RFCprobC3` | Modeled probabilities of the three categories, lowest first, each between 0 and 1. |
 | `pop_well_col` | `pub_water_pop` (probability files) | Required, but used only to weight several rows that share an `id` (for example, grid cells of one county). Every county here has one row, so the column has no effect, and its missing values do not matter. |
-| `conc_raw_col` | `weighted_as20062008`, `weighted_nitrate`, `weighted_uranium` or `weighted_pm25` (concentration files) | Raw concentrations, converted to `meanlog = log(concentration + 0.1)` with `sdlog = default_sdlog`. `NA` means no measurement, so the county uses the modeled probabilities alone; 0 is a measurement. |
+| `conc_raw_col` | `weighted_as20062008`, `weighted_nitrate`, `weighted_uranium` or `weighted_pm25` (concentration files) | Raw concentrations, converted to `meanlog = log(max(concentration + 0.1, min_concentration))` (default `min_concentration = 0.1`) with `sdlog = default_sdlog`. `NA` means no measurement, so the county uses the modeled probabilities alone; 0 is a measurement. |
 | `pwell_col` | `Dom_Pop_Percent` (concentration files) | Percentage (0–100) of the population on private wells: the weight of the modeled probabilities, with 100 minus it on the measured ones. The `Dom_Pop_Percent` column of the probability files is not read. |
 
 ## Core Arsenic Data

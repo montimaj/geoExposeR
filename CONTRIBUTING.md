@@ -202,6 +202,7 @@ calculate_arsenic_exposure <- function(data, method = "weighted") {
 geoExposeR/
 ├── R/
 │   ├── geoExposeR.R          # Main exported function
+│   ├── data-ingestion.R      # Raw data preparation functions
 │   ├── data-loading.R        # Data loading functions
 │   ├── imputation.R          # Imputation functions
 │   ├── regression.R          # Analysis functions
