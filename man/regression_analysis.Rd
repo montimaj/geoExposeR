@@ -53,7 +53,8 @@ labels (\code{cat_label}), or \code{NULL} (with a warning) when no exposure
 coefficient is estimated in any of the target's models, for example
 because the exposure is aliased with a unit-level term such as a fixed
 effect of the exposure units. Each data frame is also written, as
-returned, to \verb{<target>_pooled_results.csv} in \code{output_dir}.
+returned, to \verb{<target>_pooled_results.csv} in \code{output_dir}. See
+\code{\link[=pool_estimates_by_term]{pool_estimates_by_term()}} for its columns.
 }
 \description{
 This function performs regression analysis on multiply imputed data and pools
@@ -81,10 +82,13 @@ regression (\code{model_family = "multinomial"}): fixed-effects fits use
 identifying the outcome category (relative to the reference level) that each
 pooled estimate refers to.
 
-An imputed dataset in which the records the model uses fall in fewer than
-two exposure categories has no exposure contrast. It is skipped with a
-warning (see \code{\link[=drop_single_category_datasets]{drop_single_category_datasets()}}), and the exposure terms are
-pooled over the remaining datasets.
+Every pooled exposure coefficient is a contrast with the reference category,
+so an imputed dataset is skipped, with a warning, when the records the model
+uses there fall in fewer than two exposure categories (no exposure contrast)
+or include no record in the reference category (the model would contrast
+the other categories with a different baseline). The exposure terms are
+pooled over the remaining datasets (see \code{\link[=fit_target_dataset]{fit_target_dataset()}} and
+\code{\link[=pool_target_fits]{pool_target_fits()}}).
 
 Categorical targets are converted to factors before fitting: a character
 target of a \code{"binomial"} or \code{"quasibinomial"} model, and any non-factor
@@ -97,5 +101,10 @@ model would contrast the first category with all the others combined.
 The exposure coefficients are found by the names the model gives the
 exposure factor, \verb{as.factor(<exposure_level_col>)<category>}, so
 \code{regression_formula} must write the exposure that way.
+
+\code{\link[=perform_sensitivity_analysis]{perform_sensitivity_analysis()}} does not call this function: it fits each
+imputed dataset as soon as it is built, with the same helpers, so that only
+one imputed dataset is held in memory. This function fits stacked imputed
+datasets with the same result.
 }
 \keyword{internal}

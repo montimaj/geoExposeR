@@ -12,14 +12,27 @@ pool_single_estimate(estimates, std_errors, df)
 \item{std_errors}{Numeric vector of standard errors across imputations}
 
 \item{df}{Complete-data (residual) degrees of freedom; \code{Inf} for
-large-sample models such as multinomial fits. With between-imputation
-variance, inference uses Rubin's (1987) degrees of freedom
-\eqn{(m - 1)(1 + 1/r)^2}, capped at \code{df}.}
+large-sample models such as multinomial fits.}
 }
 \value{
-Data frame with pooled estimate and inference
+Data frame with the pooled estimate (\code{q.mi}), standard error
+(\code{se.mi}), \code{statistic}, 95\% confidence limits, \code{p.value}, degrees of
+freedom (\code{df}), number of estimates pooled (\code{m}), within- and
+between-imputation variances (\code{ubar}, \code{b}), relative increase in variance
+(\code{riv}) and fraction of missing information (\code{fmi}). With a single
+estimate, \code{b}, \code{riv} and \code{fmi} are \code{NA}.
 }
 \description{
-Apply Rubin's Rules to pool a single parameter estimate
+With \code{m} estimates \eqn{\hat Q_l} and squared standard errors
+\eqn{\hat U_l}, the pooled estimate is \eqn{\bar Q}, the mean of the
+estimates, and its variance is \eqn{T = \bar U + (1 + 1/m) B}, where
+\eqn{\bar U} is the mean within-imputation variance and \eqn{B} the
+between-imputation variance of the estimates. Inference uses a t
+distribution with Rubin's (1987) degrees of freedom
+\eqn{(m - 1)(1 + 1/r)^2}, where \eqn{r = (1 + 1/m) B / \bar U} is the
+relative increase in variance, capped at the complete-data value \code{df}. The
+fraction of missing information is
+\eqn{\gamma = (r + 2 / (\nu + 3)) / (r + 1)}, with \eqn{\nu} those degrees of
+freedom, as in \code{\link[mice:pool]{mice::pool()}}.
 }
 \keyword{internal}

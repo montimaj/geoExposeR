@@ -103,7 +103,8 @@ writeLines(c(
   "every run."
 ), file.path(output_root, "README.md"))
 
-ndraws <- 5     # 5 keeps the example fast; use 20-100 for real analyses
+ndraws <- 5     # 5 keeps the example fast; for a real analysis, run a pilot
+                # (e.g. 20) and rerun with the ndraws its message suggests
 seed <- 12345   # the package default
 cat_label <- c("<9", "9-12", "12+")   # same length as prob_cols
 cutoffs <- c(9, 12)   # ug/m3; the 2024 and 2012 annual NAAQS (not 35)
@@ -349,9 +350,10 @@ calls$E <- call_with("E_fev1_severity_mblogit",
                      regression_formula = f_small,
                      default_sdlog = sdlog_monitor)
 # F. Covariate imputation with MICE. bmi is numeric and income_cat an integer
-#    code. mice_covs includes the outcome and ExposureLevel, a column that
-#    differs between exposure draws, so each draw gets its own covariate
-#    imputations. mice_m = 1: each exposure draw uses one completed dataset.
+#    code. mice_covs includes the outcome and ExposureLevel, as does the
+#    default (NULL: the variables of the analysis model). Exposure draw j gets
+#    its own covariate imputations (mice seed = seed + j - 1). mice_m = 1: each
+#    exposure draw uses one completed dataset.
 calls$F <- call_with("F_mice_covariates",
                      birth_data_txt = health_all_txt,
                      targets = "FEV1_pctpred", regression_formula = f_full,
@@ -572,7 +574,8 @@ What to take away
   covariate; it does not change the exposure attenuation.
 * pct_model_represented is a SYNTHETIC weight; with real data, choose and
   justify the weight given to the model where a monitor exists.
-* With ndraws = 5 the pooled values are noisy; use 20-100 draws in practice.
+* With ndraws = 5 the pooled values are noisy; in practice, run a pilot (e.g.
+  ndraws = 20) and rerun with the ndraws that its message suggests.
 ", lam_main[["12+"]], leak, lam_main[["9-12"]], a12$q.mi, a12$conf.low,
             a12$conf.high, oracle12, 100 * mean(monitored),
             n_tab$n_analysed[2], n_tab$n_analysed[1], width_ratio, lam12[1],

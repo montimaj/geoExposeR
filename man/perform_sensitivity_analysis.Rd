@@ -29,19 +29,24 @@ perform_sensitivity_analysis(
   conc_sd_col = "conc_sdlog",
   conc_raw_col = NULL,
   default_sdlog = 1,
+  min_concentration = 0.1,
   pwell_col = "PWELL_private_pct",
   seed = 12345,
   mice_m = 1,
   mice_maxit = 5,
   mice_method = "pmm",
-  mice_covs = c("pm"),
+  mice_covs = NULL,
   apply_imputation_fallback = TRUE,
   format_ids = TRUE
 )
 }
 \arguments{
 \item{ndraws}{An integer specifying the number of imputed datasets to
-generate.}
+generate. Because every record's exposure is imputed, the fraction of
+missing information (the \code{fmi} column of the results) is often large, and
+more imputations are needed for stable standard errors than in typical
+missing-data problems: a message suggests a number, from von Hippel's
+(2020) quadratic rule, when the results call for more (see Value).}
 
 \item{model_prob_csv}{A file path to the CSV containing modeled multinomial
 probabilities of exposure levels (e.g., from predictive models).}
@@ -71,7 +76,11 @@ must contain at least one random-effects term such as \code{(1 | group)}.}
 saved.}
 
 \item{model_type}{A character string selecting the effects structure of the
-regression model. One of:
+regression model. Use a random intercept for the exposure units, such as
+\verb{(1 | <record_id_col>)} with \code{"mixed"} or \code{"random"}, whenever units have
+several health records: they share one imputed exposure, so a \code{"fixed"}
+model, which treats them as independent, can understate the standard
+errors (a warning says so). One of:
 \itemize{
 \item \code{"mixed"} (default) - fixed effects plus random effects, fitted
 with \code{\link[lme4:lmer]{lme4::lmer()}} (linear) or \code{\link[lme4:glmer]{lme4::glmer()}} (non-linear).
@@ -177,17 +186,35 @@ If this column doesn't exist, \code{default_sdlog} will be used.}
 \item{conc_raw_col}{A character string for the column name of raw
 concentration values (in measurement units). If provided and the
 meanlog/sdlog columns don't exist, lognormal parameters will be calculated
-automatically as: meanlog = log(concentration + 0.1), sdlog = default_sdlog.
-A concentration of 0 gives meanlog = log(0.1). Missing or negative
-concentrations give no meanlog, so those units use the modeled
-probabilities alone; negative values also raise a warning. The column
-must be numeric: replace non-detect codes such as "<1" or "ND" with
-numbers (for example 0 or half the detection limit) before the analysis.
-Defaults to NULL.}
+automatically as: meanlog = log(max(concentration + 0.1,
+min_concentration)), sdlog = default_sdlog. A concentration of 0 (for
+example a non-detect recorded as 0) is a measurement, not a missing value:
+with the default \code{min_concentration} it gives meanlog = log(0.1), so
+nearly all of the unit's measured probability falls in the lowest
+category. Missing or negative concentrations give no meanlog, so those
+units use the modeled probabilities alone; negative values also raise a
+warning. The column must be numeric: replace non-detect codes such as "<1"
+or "ND" with numbers (for example 0 or half the detection limit) before
+the analysis. Defaults to NULL.}
 
 \item{default_sdlog}{A numeric value for the default lognormal sdlog
-when the sdlog column is not provided. Defaults to 1.0, which is typical
-for environmental concentration data.}
+when the sdlog column is not provided. Defaults to 1.0, a geometric
+standard deviation of e (about 2.7), so that a unit's middle 95\% of
+concentrations spans about a 50-fold range around its measured value.
+It is an assumption, not an estimate: supply \code{conc_sd_col} when the
+variability of the measurements is known, and repeat the analysis with
+other values (for example 0.5 and 1.5) to see how much the results
+depend on it.}
+
+\item{min_concentration}{Floor, in concentration units, of the lognormal
+median of a raw concentration (\code{conc_raw_col}): meanlog =
+log(max(concentration + 0.1, min_concentration)). The default, 0.1,
+gives a measured 0 a median of 0.1 and changes no other value; a smaller
+floor changes nothing either. Set it, for example, to half the detection
+or reporting limit, to give non-detects recorded as 0 that median,
+together with any value whose median (concentration + 0.1) is below it.
+Not used for lognormal parameters supplied in \code{conc_mean_col} (see
+\code{\link[=prepare_conc_data]{prepare_conc_data()}}, whose own \code{min_concentration} floors unit means).}
 
 \item{pwell_col}{A character string for the column name of the
 percentage of private well users, from 0 to 100 (a 0-1 fraction must be
@@ -196,16 +223,16 @@ against the measured ones (public supply). Defaults to
 "PWELL_private_pct".}
 
 \item{seed}{A single whole number for setting the random number generator
-seed for reproducibility. Defaults to 12345. The same seed is passed to
-every \code{\link[mice:mice]{mice::mice()}} call, which reseeds the generator, so each exposure
-draw receives the same covariate imputations unless the data passed to
-mice differ between draws (for example when the exposure column is
-listed in \code{mice_covs}).}
+seed for reproducibility. Defaults to 12345. The exposure categories are
+drawn after \code{set.seed(seed)}, and the \code{\link[mice:mice]{mice::mice()}} call of exposure
+draw \code{j} is seeded with \code{seed + j - 1}, so each draw gets its own
+covariate imputation and Rubin's rules propagate the uncertainty of the
+covariate imputation along with that of the exposure.}
 
 \item{mice_m}{An integer passed to \code{\link[mice:mice]{mice::mice()}} as \code{m}. Covariates are
 imputed once per exposure draw, from the first of the \code{mice_m} completed
-datasets, so values above 1 add run time but no additional imputations.
-Defaults to 1.}
+datasets, so values above 1 add run time but no additional imputations:
+the number of imputations is \code{ndraws}. Defaults to 1.}
 
 \item{mice_maxit}{An integer for the maximum number of iterations for mice.
 Defaults to 5.}
@@ -213,13 +240,21 @@ Defaults to 5.}
 \item{mice_method}{A character string specifying the imputation method for
 covariates: one of "pmm" (predictive mean matching, the default),
 "logreg", "polyreg", "polr", "mean", "norm", "norm.nob", "norm.boot" or
-"norm.predict".}
+"norm.predict". It is used for the variables of \code{impute_vars}; other
+incomplete predictors are imputed alongside them with mice's default
+method for their type. "mean" and "norm.predict" are deterministic, so
+they do not propagate the uncertainty of the covariate imputation (a
+warning says so).}
 
 \item{mice_covs}{A character vector of column names of the health data to
-be used as predictors when imputing \code{impute_vars}. Defaults to c("pm").
-Names absent from the data are ignored, and a variable is not imputed
-(with a warning) when none of them is present. The exposure and the
-outcomes are predictors only if they are listed here.}
+be used as predictors when imputing \code{impute_vars}, or NULL (the default)
+for the variables of the analysis model: the targets, the imputed
+exposure (\code{exposure_level_col}) and the other variables of the
+fixed-effects part of \code{regression_formula}, without \code{record_id_col}.
+Including the outcome and the exposure keeps the covariate imputation
+consistent with the analysis model. Names absent from the data are
+ignored, and a variable is not imputed (with a warning) when none of them
+is present.}
 
 \item{apply_imputation_fallback}{Logical indicating whether to apply fallback
 imputation for missing exposure levels. The fallback fills missing
@@ -243,11 +278,40 @@ files write it the same way.}
 }
 \value{
 A named list with one element per target. Each element is a data
-frame of the pooled regression results for the exposure terms, or NULL
-(with a warning) when no exposure term was estimated for that target.
-That happens when the exposure terms are aliased: all records of a unit
-share its imputed exposure, so a unit-level term in \code{regression_formula},
-such as \verb{as.factor(<record_id_col>)}, is collinear with them.
+frame of the pooled regression results for the exposure terms, also
+written to \verb{<target>_pooled_results.csv} in \code{output_dir}, or NULL (with a
+warning) when no exposure term was estimated for that target. That
+happens when the exposure terms are aliased: all records of a unit share
+its imputed exposure, so a unit-level term in \code{regression_formula}, such
+as \verb{as.factor(<record_id_col>)}, is collinear with them. The columns are
+\code{term} (the exposure category), \code{q.mi} (pooled estimate), \code{se.mi}
+(pooled standard error), \code{statistic}, \code{conf.low} and \code{conf.high} (95\%
+confidence limits), \code{p.value}, \code{df} (degrees of freedom of the t
+reference distribution), \code{m} (number of imputed datasets pooled for the
+term), \code{ubar} and \code{b} (within- and between-imputation variances), \code{riv}
+(relative increase in variance due to the imputation) and \code{fmi}
+(fraction of missing information), plus \code{y.level} for multinomial
+models. An imputed dataset is skipped, with a warning, when the records
+the model uses there fall in fewer than two exposure categories or
+include none in the reference category, so that every pooled coefficient
+is the same contrast with \code{drop_cat_label_ref}; a term estimable in only
+some datasets is pooled over those, with a warning, and \code{m} shows how
+many. A term estimable in only one dataset (\code{m} = 1 with \code{ndraws} > 1)
+is reported from that dataset alone, without between-imputation
+variance, so its standard error and p-value treat the imputed exposure
+as known; increase \code{ndraws} then.
+
+When the standard errors would vary noticeably between analyses with
+different seeds, a message suggests a larger \code{ndraws}, from von Hippel's
+(2020) two-stage quadratic rule: a term needs
+\eqn{1 + \frac{1}{2}(F / 0.05)^2} pooled datasets, where \eqn{F} is the
+upper 95\% confidence limit of its \code{fmi},
+\eqn{\mathrm{logit}^{-1}(\mathrm{logit}(\mathit{fmi}) + 1.96\sqrt{2/m})}.
+That many give the standard errors a coefficient of variation of about
+5\% across seeds. A term pooled over only \code{m} of the \code{ndraws} datasets
+needs \code{ndraws / m} times as many imputed datasets, and the suggestion is
+the largest over the targets and terms. When the message appears, run
+the analysis again with the suggested \code{ndraws}.
 }
 \description{
 This function performs a sensitivity analysis to assess the impact of
@@ -255,9 +319,41 @@ environmental exposure on specified health outcomes. It integrates modeled
 probability data and measured concentration data to create a probabilistic
 exposure model, weighted by the proportion of the population using each
 source. It then uses multiple imputation to generate a series of datasets
-with imputed exposure levels.
+with imputed exposure levels, fits the regression model to each of them,
+and pools the exposure effects with Rubin's rules.
+
+The imputed datasets are processed one at a time: each is built, its
+covariates imputed (if \code{impute_vars} is set) and every target's model
+fitted before the next one is built, and only the exposure coefficients of
+each fit are kept. Memory use therefore grows with \code{ndraws} only through
+the drawn categories (one integer per exposure unit and draw) and those
+coefficients.
 }
 \examples{
+# The simulated arsenic example of the paper, installed with the package:
+# three-category arsenic probabilities and measured concentrations for 50
+# counties, and systolic blood pressure (SBP) for 396 individuals
+d <- system.file("extdata", package = "geoExposeR")
+res <- perform_sensitivity_analysis(
+  ndraws = 5,
+  model_prob_csv = file.path(d, "prob_dom.csv"),
+  conc_data_csv = file.path(d, "conc_dom.csv"),
+  birth_data_txt = file.path(d, "Demographics_dom.txt"),
+  regression_formula = "~ as.factor(ExposureLevel) + (1 | id)",
+  targets = "SBP",
+  output_dir = file.path(tempdir(), "geoExposeR_example"),
+  id_col = "id",
+  record_id_col = "id",
+  prob_cols = c("RFCprobC1", "RFCprobC2", "RFCprobC3"),
+  pop_well_col = "pub_water_pop",
+  conc_raw_col = "weighted_as20062008",
+  pwell_col = "Dom_Pop_Percent",
+  seed = 12345
+)
+# Five imputations are too few for stable standard errors here: a message
+# suggests a larger ndraws
+res$SBP
+
 \dontrun{
 # Basic usage with minimal parameters
 results <- perform_sensitivity_analysis(

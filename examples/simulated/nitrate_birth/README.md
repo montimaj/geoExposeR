@@ -489,13 +489,12 @@ Points to note:
 - **Covariate imputation:** `impute_vars = c("bmi", "educ")`,
   `mice_covs = c("mage", "parity", "medicaid", "BWT", "ExposureLevel")`,
   `mice_m = 1`, `mice_method = "pmm"`. The imputed covariates are numeric or
-  integer codes; text covariates have no missing values here. geoExposeR
-  passes the same `seed` to the mice() call of every exposure draw, so when
-  the data given to mice are identical in every draw, every draw gets the same
-  imputed values and the covariate-imputation uncertainty is lost. Listing
-  `ExposureLevel` (which differs between draws) and the outcome in `mice_covs`
-  avoids this. Only the first completed dataset of each mice() call is used,
-  so `mice_m = 1` is enough.
+  integer codes; text covariates have no missing values here. geoExposeR seeds
+  the mice() call of exposure draw j with `seed + j - 1`, so each draw gets
+  its own covariate imputations. `mice_covs` includes the outcome and
+  `ExposureLevel`, as does the default (`mice_covs = NULL`: the variables of
+  the analysis model). Only the first completed dataset of each mice() call is
+  used, so `mice_m = 1` is enough.
 - **Do not adjust for `ga_category` or `preterm` when estimating the effect on
   BWT**: they lie on the path from exposure to birth weight. The truth-effects
   row `BWT_direct` shows what adjusting for the gestational-age category

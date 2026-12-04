@@ -101,7 +101,7 @@ And the accompanying paper (in review at SoftwareX):
 
 Environmental epidemiologists face a fundamental challenge: exposure to environmental contaminants is rarely measured directly for study participants. Instead, researchers must estimate exposures using predictive models, monitoring data, or biomarkers—each with inherent uncertainty. Failing to account for this uncertainty can lead to biased effect estimates and misleading conclusions about health risks (Majumdar and others, 2026).
 
-This challenge is particularly acute for drinking water contaminants like arsenic, where about 43 million U.S. residents (about 15 percent of the population) rely on private domestic wells that most States do not require to be tested or treated (DeSimone and others, 2014). Foundational studies developed methods to address this exposure uncertainty: U.S. Geological Survey (USGS) machine learning models predict the probability that private-well arsenic falls in each concentration category, and these predictions, weighted by the population using private wells, were carried into analyses of birth outcomes through multiple imputation. geoExposeR extends this approach by also combining the predictions with U.S. Environmental Protection Agency (EPA) monitoring data for public water systems. However, implementing these methods requires specialized expertise in geospatial analysis, statistical modeling, and R programming—presenting a significant barrier for many researchers.
+This challenge is particularly acute for drinking water contaminants like arsenic, where about 43 million U.S. residents (about 15 percent of the population) rely on private domestic wells that most States do not require to be tested or treated (DeSimone and others, 2015). Foundational studies developed methods to address this exposure uncertainty: U.S. Geological Survey (USGS) machine learning models predict the probability that private-well arsenic falls in each concentration category, and these predictions, weighted by the population using private wells, were carried into analyses of birth outcomes through multiple imputation. geoExposeR extends this approach by also combining the predictions with U.S. Environmental Protection Agency (EPA) monitoring data for public water systems. However, implementing these methods requires specialized expertise in geospatial analysis, statistical modeling, and R programming—presenting a significant barrier for many researchers.
 
 geoExposeR directly addresses this need by packaging the complete analytical pipeline into accessible R functions. The package automates:
 
@@ -314,6 +314,32 @@ print(results)
 
 The three files use the default column names (see [Data Requirements](#data-requirements)). The formula is one-sided, because each column in `targets` is used as the response in turn; it must write the exposure as `as.factor(ExposureLevel)` and keep the intercept. Here `rural` comes from `rucc_col`, which adds it to the health data as `RUCC_2013 > 3` (`TRUE` for the nonmetro codes 4-9); drop `rural` from the formula if your data have no such column. The random intercept `(1|FIPS)` needs several health records per county; with one record per exposure unit, use `model_type = "fixed"` without random-effects terms (see [Regression Model Options](#regression-model-options)). The pooled results of each target are returned in a list and also written to `<target>_pooled_results.csv` in `output_dir`.
 
+**Try It With the Bundled Example Data**
+
+The simulated arsenic example of the SoftwareX paper (50 counties, 396 individuals) is installed with the package, so it runs without a copy of the repository:
+
+```r
+d <- system.file("extdata", package = "geoExposeR")
+res <- perform_sensitivity_analysis(
+  ndraws = 20,
+  model_prob_csv = file.path(d, "prob_dom.csv"),
+  conc_data_csv = file.path(d, "conc_dom.csv"),
+  birth_data_txt = file.path(d, "Demographics_dom.txt"),
+  regression_formula = "~ as.factor(ExposureLevel) + (1 | id)",
+  targets = "SBP",
+  output_dir = file.path(tempdir(), "geoExposeR_example"),
+  id_col = "id", record_id_col = "id",
+  prob_cols = c("RFCprobC1", "RFCprobC2", "RFCprobC3"),
+  pop_well_col = "pub_water_pop",
+  conc_raw_col = "weighted_as20062008",
+  pwell_col = "Dom_Pop_Percent",
+  seed = 12345
+)
+res$SBP
+```
+
+With 20 imputations, a message suggests running the analysis again with more (see [Choosing the Model and the Number of Imputations](#choosing-the-model-and-the-number-of-imputations)).
+
 **Using Raw Concentration Data**
 
 If your concentration data contains raw values instead of pre-calculated lognormal parameters, specify the concentration column and the package will automatically convert them:
@@ -333,13 +359,15 @@ results <- perform_sensitivity_analysis(
 )
 ```
 
-Each value is converted with `meanlog = log(concentration + 0.1)` and `sdlog = default_sdlog`. This is not the conversion that `prepare_conc_data()` uses, so the two give different results for the same measurements (see Step 2.3 of the [Data Preparation Workflow](#data-preparation-workflow)).
+Each value is converted with `meanlog = log(max(concentration + 0.1, min_concentration))` and `sdlog = default_sdlog`. This is not the conversion that `prepare_conc_data()` uses, so the two give different results for the same measurements (see Step 2.3 of the [Data Preparation Workflow](#data-preparation-workflow)).
+
+A measured 0, such as a non-detect recorded as 0, is a measurement, not a missing value: with the default `min_concentration = 0.1` its median is 0.1, so nearly all of the unit's measured probability falls in the lowest category. To give non-detects another value, set `min_concentration`, for example to half the detection or reporting limit; it raises every median below it to that value and changes no other. A value of 0.1 or less has no effect, since the smallest median, that of a measured 0, is 0.1. A missing concentration (`NA`) gives no measured distribution, so the unit uses the modeled probabilities alone. Replace text codes such as `"<1"` or `"ND"` with numbers before the analysis. `default_sdlog = 1` (a geometric standard deviation of e, about 2.7, so that a unit's middle 95% of concentrations spans about a 50-fold range) is an assumption, not an estimate: supply a `conc_sd_col` column when the variability of the measurements is known, and repeat the analysis with other values (for example 0.5 and 1.5), as `scripts/example_analyses/` does for the bundled example.
 
 For detailed examples with dummy data, see the [vignette](vignettes/geoExposeR-vignette.Rmd); for participant-level analyses, see the [simulated cohort examples](#simulated-cohort-examples).
 
 ## Examples
 
-The package includes multiple working examples in the `examples/` folder that demonstrate different workflows for using geoExposeR. The folder is part of the source repository but not of the installed package, so run the scripts from a clone or downloaded copy of the repository.
+The package includes multiple working examples in the `examples/` folder that demonstrate different workflows for using geoExposeR. The folder is part of the source repository but not of the installed package, so run the scripts from a clone or downloaded copy of the repository. The three data files of the main arsenic example (`prob_dom.csv`, `conc_dom.csv` and `Demographics_dom.txt`) are also installed with the package, in `system.file("extdata", package = "geoExposeR")`; `run_geoExposeR_example.R` reads them when it is run outside the repository.
 
 ### Available Examples
 
@@ -518,6 +546,11 @@ geoExposeR/
 │   ├── imputation.R                    # Exposure draws and MICE covariate imputation
 │   ├── regression.R                    # Regression analysis and pooling
 │   └── utils.R                         # Validation and utility functions
+├── inst/
+│   └── extdata/                        # Arsenic example data installed with the package
+│       ├── prob_dom.csv                # (same files as examples/input_data/)
+│       ├── conc_dom.csv
+│       └── Demographics_dom.txt
 ├── man/                                # Generated documentation (.Rd files)
 │   └── figures/
 │       ├── graphical_abstract.png      # Graphical abstract shown in this README
@@ -557,17 +590,21 @@ geoExposeR/
 │   │   ├── prob_pm25.csv              # Sample PM2.5 probability data (dummy*)
 │   │   ├── conc_pm25.csv              # Sample PM2.5 concentration data (dummy*)
 │   │   └── Health_pm25.txt             # Sample respiratory health data (dummy*)
-├── scripts/                            # Figure scripts (excluded from the package build)
+├── scripts/                            # Excluded from the package build
+│   ├── benchmark/                      # Memory benchmark of 1.1.0 and 1.2.0 (README, scripts)
+│   ├── example_analyses/               # Further analyses of the worked example (README, script, results)
+│   ├── simulation/                     # Simulation study (README, scripts, results)
 │   ├── generate_graphical_abstract.py  # Draws man/figures/graphical_abstract.png
 │   └── generate_workflow_figure.R      # Draws man/figures/workflow.png
 ├── tests/
 │   ├── testthat/
-│   │   ├── test-geoExposeR.R           # Main test suite (651 expectations in 246 tests)
+│   │   ├── test-geoExposeR.R           # Main test suite (663 expectations in 246 tests)
 │   │   ├── test-data-ingestion.R       # Data-ingestion functions
 │   │   ├── test-data-loading.R         # Loading and combining the input files
 │   │   ├── test-imputation.R           # Exposure and covariate imputation
 │   │   ├── test-regression.R           # Model fitting and pooling
-│   │   └── test-validation.R           # Input validation and identifier formatting
+│   │   ├── test-validation.R           # Input validation and identifier formatting
+│   │   └── test-workflow.R             # End-to-end re-implementation of the workflow
 │   └── testthat.R                      # Test runner
 ├── vignettes/
 │   └── geoExposeR-vignette.Rmd         # Package tutorial and examples
@@ -609,8 +646,9 @@ This approach provides several advantages:
 
 The package includes comprehensive testing with 100% line coverage:
 
-- **`tests/testthat/test-geoExposeR.R`**: Main test suite with 651 expectations in 246 tests (includes helper functions)
-- **`tests/testthat/test-data-ingestion.R`, `test-data-loading.R`, `test-imputation.R`, `test-regression.R`, `test-validation.R`**: Tests for each module, including the 1.2.0 fixes (540 expectations in 143 tests, for 1191 expectations in 389 tests in all)
+- **`tests/testthat/test-geoExposeR.R`**: Main test suite with 663 expectations in 246 tests (includes helper functions)
+- **`tests/testthat/test-data-ingestion.R`, `test-data-loading.R`, `test-imputation.R`, `test-regression.R`, `test-validation.R`**: Tests for each module, including the 1.2.0 fixes (624 expectations in 162 tests)
+- **`tests/testthat/test-workflow.R`**: End-to-end validation, which re-implements each step of the workflow independently for a fixed-effects linear model and compares the pooled results (45 expectations in 7 tests, for 1332 expectations in 415 tests in all)
 - **`tests/testthat.R`**: Standard R package test runner
 - **`.gitlab-ci.yml`**: GitLab CI/CD pipeline with automated testing and coverage reporting
 
@@ -627,15 +665,20 @@ While users primarily interact with `perform_sensitivity_analysis()`, the packag
 - `load_and_process_birth_data()`: Loads and processes birth/health outcome data
 
 **Multiple Imputation (`imputation.R`):**
-- `impute_exposure()`: Creates multiple imputed datasets with exposure levels
-- `impute_additional_variables()`: Imputes missing covariates (numeric, logical, or text) using MICE
+- `draw_exposure_categories()`: Draws every unit's exposure category for all imputed datasets, as one integer per unit and draw
+- `build_imputed_dataset()`: Builds one imputed dataset from those draws, applying the fallback for records without an imputed exposure
+- `impute_additional_variables()`: Imputes missing covariates (numeric, logical, or text) using MICE, with the seed of the exposure draw (`draw_seed()`) and, by default, the variables of the analysis model as predictors (`default_mice_covs()`)
+- `impute_exposure()`: Creates all the imputed datasets at once, from the same draws
 - `validate_imputed_datasets()`: Checks each imputed dataset for the exposure column, records, missing exposures, and valid labels
 
 **Regression Analysis (`regression.R`):**
-- `regression_analysis()`: Fits the selected regression model (fixed/random/mixed effects; linear, generalized, or multinomial) on imputed data
-- `drop_single_category_datasets()`: Skips, with a warning, imputed datasets in which the records the model uses fall in fewer than two exposure categories
+- `regression_spec()`: Builds each target's model formula and the exposure terms to pool
+- `fit_target_dataset()`: Fits one target's model to one imputed dataset and keeps its exposure coefficients; it skips the dataset when the records the model uses fall in fewer than two exposure categories, or none in the reference category
+- `pool_target_fits()`: Warns about the skipped datasets, giving their number, and pools a target's exposure coefficients over the others
+- `regression_analysis()`: Fits and pools the models over a list of imputed datasets (the stacked analysis that the one-at-a-time analysis reproduces)
 - `pool_estimates_by_term()`: Pools regression estimates using Rubin's Rules
-- `pool_single_estimate()`: Applies Rubin's Rules to individual parameters
+- `pool_single_estimate()`: Applies Rubin's Rules to individual parameters, returning `df`, `ubar`, `b`, `riv` and `fmi` with the pooled estimate
+- `suggest_ndraws()`: Applies von Hippel's (2020) two-stage quadratic rule and suggests a larger `ndraws` when the results call for one
 
 **Data Ingestion (`data-ingestion.R`):**
 - `prepare_prob_data()`: Convert probability GeoTIFF rasters to CSV format
@@ -664,16 +707,19 @@ While users primarily interact with `perform_sensitivity_analysis()`, the packag
 6. **Results Pooling**: Applies Rubin's Rules to pool results across imputed datasets
 7. **Output Generation**: Saves results and returns structured analysis output
 
+Steps 3 to 5 run one imputed dataset at a time: each dataset is built, its covariates imputed and every target's model fitted before the next one is built, and only the exposure coefficients of each fit are kept, so memory use grows with `ndraws` only through the drawn categories (one integer per exposure unit and draw) and those coefficients.
+
 The function is designed to handle the complex statistical methodology while providing a simple, user-friendly interface that requires minimal statistical programming expertise.
 
 #### Covariate Imputation
 
-Each variable in `impute_vars` is imputed in every exposure draw by one `mice::mice()` call, with the `mice_covs` columns of the health data as predictors. Numeric, logical, and text covariates can be imputed; text columns are imputed as factors and written back as text. Two limits follow from how mice is called:
+Each variable in `impute_vars` is imputed in every exposure draw by one `mice::mice()` call, with the `mice_covs` columns of the health data as predictors. Numeric, logical, and text covariates can be imputed; text columns are imputed as factors and written back as text.
 
-- Only the first completed dataset of each call is used, so covariates are imputed once per exposure draw. `mice_m` values above 1 add run time but no imputations.
-- mice is reseeded with `seed` on every call. Unless the data passed to mice differ between draws, every draw gets the same imputed values, and the uncertainty of the covariate imputation is not propagated. Listing the exposure column (`ExposureLevel`), which differs between draws, in `mice_covs` gives each draw its own imputations; the simulated cohort examples list it together with the outcome.
+- **Predictors.** By default (`mice_covs = NULL`), the predictors are the variables of the analysis model: the targets, the imputed exposure (`ExposureLevel`) and the other variables of the fixed-effects part of `regression_formula`, without `record_id_col`; a message lists them. Including the outcome and the exposure keeps the covariate imputation consistent with the analysis model (Moons and others, 2006; White and others, 2011). Give `mice_covs` to use other predictors: names that are not columns of the health data are ignored, and a variable is not imputed, with a warning, when none of them is present.
+- **Seeds.** The mice call of exposure draw `j` is seeded with `seed + j - 1`, so each draw gets its own covariate imputations, and Rubin's rules propagate the uncertainty of the covariate imputation together with that of the exposure.
+- **One completion per draw.** Only the first completed dataset of each call is used, so covariates are imputed once per exposure draw, and the number of imputations is `ndraws`. `mice_m` values above 1 add run time but no imputations.
 
-Give `mice_covs` explicitly (its default is `"pm"`): names that are not columns of the health data are ignored, and a variable is not imputed, with a warning, when none of them is present. The exposure and the outcomes are predictors only if they are listed. A warning also reports values that mice leaves missing, for example when it drops a variable whose observed values are all the same. `mice_method` must be one of `"pmm"` (the default), `"logreg"`, `"polyreg"`, `"polr"`, `"mean"`, `"norm"`, `"norm.nob"`, `"norm.boot"`, or `"norm.predict"`.
+A warning also reports values that mice leaves missing, for example when it drops a variable whose observed values are all the same. `mice_method` must be one of `"pmm"` (the default), `"logreg"`, `"polyreg"`, `"polr"`, `"mean"`, `"norm"`, `"norm.nob"`, `"norm.boot"`, or `"norm.predict"`.
 
 ### Regression Model Options
 
@@ -704,10 +750,12 @@ The combination selects the fitting engine automatically:
 Regardless of engine, coefficients are extracted for the exposure terms and pooled across imputed datasets using Rubin's Rules, with Rubin's degrees of freedom capped at the model's residual degrees of freedom (multinomial models, which have no residual degrees of freedom, use Rubin's value). Warnings report:
 
 - any exposure term that could be estimated in fewer than all imputed datasets (for example, a category drawn for no record); it is pooled over the datasets that estimate it, and left out of the results if none does;
-- any imputed dataset in which no record the model uses has the reference category (its coefficients would then use a different baseline);
-- any imputed dataset skipped because the records the model uses fall in fewer than two exposure categories (no exposure contrast can be estimated there, so the terms are pooled over the other datasets; the analysis stops if every dataset is affected);
+- any imputed dataset skipped because no record the model uses there has the reference category: its coefficients would be contrasts with a different category, so they are not pooled with the others;
+- any imputed dataset skipped because the records the model uses fall in fewer than two exposure categories (no exposure contrast can be estimated there; the terms are pooled over the other datasets, and the analysis stops if every dataset is skipped);
 - any target for which no exposure term was found (its element of the returned list is `NULL`);
 - health records that received no imputed exposure, with up to five of their identifiers for each cause (the analysis stops if no record can receive one).
+
+Each target's results have one row per non-reference exposure category (and outcome level, for multinomial models), with the columns `term`, `q.mi` (pooled estimate), `se.mi` (pooled standard error), `statistic`, `conf.low` and `conf.high` (95% confidence limits), `p.value`, `df` (degrees of freedom of the t reference distribution), `m` (number of imputed datasets pooled for the term), `ubar` and `b` (within- and between-imputation variances), `riv` (relative increase in variance due to the imputation) and `fmi` (fraction of missing information, by the formula of `mice::pool()` with the degrees of freedom in `df`). When `fmi` shows that the standard errors would change noticeably with the seed, a message suggests a larger `ndraws` (see [Choosing the Model and the Number of Imputations](#choosing-the-model-and-the-number-of-imputations)).
 
 For non-linear models the pooled estimate `q.mi` is on the link scale (e.g. a log-odds ratio for `"binomial"`; `exp(q.mi)` gives the odds ratio). Multinomial results include an extra **`y.level`** column identifying the outcome category (relative to the reference level) that each pooled estimate refers to. Each target's table is also written, as returned, to `<target>_pooled_results.csv` in `output_dir`. The `lme4` fits use `calc.derivs = FALSE`, so lme4's gradient and Hessian convergence checks, and their warnings, are skipped; singular-fit messages are still shown.
 
@@ -785,6 +833,19 @@ results <- c(continuous, binary, multilevel)
 ```
 
 See `examples/run_geoExposeR_fixed_multi_target.R` for a complete fixed-effects example spanning continuous, binary, and multi-level categorical outcomes.
+
+### Choosing the Model and the Number of Imputations
+
+**Model.** Choose `model_family` by the outcome (continuous: `NULL`; binary: `"binomial"`; counts: `"poisson"`; unordered categories: `"multinomial"`), and `model_type` by how the health records relate to the exposure units:
+
+- **Several records per exposure unit** (for example, births in a county): the records of a unit share its imputed exposure in every imputed dataset, and usually share unmeasured unit-level influences on the outcome as well. Use a random intercept for the unit, `(1 | <record_id_col>)`, with `model_type = "mixed"` (the default) or `"random"`. A `"fixed"` model treats the records as independent and can understate the standard errors, so `perform_sensitivity_analysis()` warns when a `"fixed"` model is used with units that have several records. In the simulation study (`scripts/simulation/`), with 20 records per unit and an intraclass correlation of 0.3, a `"fixed"` model raised the type I error of an analysis of the true exposure to 47%, against 4.9–5.6% with a random intercept. geoExposeR's conservative standard errors kept its type I error below 2% with either model, but the `"fixed"` model used up much of that margin. Even without unit-level influences on the outcome, misclassification makes the records of a unit share part of their residual when exposure has an effect, which the random intercept also allows for.
+- **One record per exposure unit** (for example, participant-level probabilities): use `model_type = "fixed"`; a random intercept for the unit cannot be separated from the residual variation.
+- **Unit-level terms** such as `as.factor(<record_id_col>)` are collinear with the unit-level exposure, so the exposure effects cannot be estimated (the target's result is `NULL`, with a warning). Adjust for unit characteristics with covariates or with random effects instead.
+- **Random slopes** (`"mixed"`) need many units per grouping level; with few, prefer random intercepts, or fixed effects for the grouping variable.
+
+**Number of imputations (`ndraws`).** Every record's exposure is imputed, so the fraction of missing information (`fmi`) of the exposure effects is large, and the pooled standard errors and p-values change with the seed unless `ndraws` is large. Follow von Hippel's (2020) two-stage procedure, which the package supports: run a pilot analysis with a moderate `ndraws` (for example 20); when a message suggests a larger `ndraws`, run the analysis again with it. The suggestion follows von Hippel's quadratic rule: a term needs `1 + (1/2)(F/0.05)^2` pooled datasets, where `F = plogis(qlogis(fmi) + 1.96 * sqrt(2 / m))` is the upper 95% confidence limit of its `fmi` and `m` is the number of datasets pooled for it. A term pooled over `m` of the `ndraws` datasets needs `ndraws / m` times as many imputed datasets, and the message suggests the largest number over the targets and terms, and names the term that sets it. The pooled standard errors then vary by about 5% (their coefficient of variation) between analyses with different seeds. In the bundled arsenic example, the standard errors varied by about 40% between seeds with 3 imputations, and a pilot with 20 imputations and the default seed suggests 142 (from 92 to 202 over seeds 1 to 50; see [scripts/example_analyses/README.md](scripts/example_analyses/README.md)). Memory use grows with `ndraws` only through the drawn categories (one integer per exposure unit and draw) and the exposure coefficients, because the imputed datasets are built, imputed and fitted one at a time.
+
+**What the results mean.** The exposure of each imputed dataset is drawn from the category probabilities alone, without the outcome, so the pooled effects are associations with the imputed exposure. They are attenuated toward the null relative to the effects of the true exposure, by a factor that depends on how well the probabilities separate the categories; the confidence intervals reflect the exposure uncertainty but do not correct the attenuation (Cole and others, 2006). In the simulation study (`scripts/simulation/`), the pooled estimates converged to 70–78% of the true effects with an accurate exposure model (a correlation of 0.94 between predicted and true log-concentration), 35–44% with a moderately accurate one (0.75), and 7–13% with an inaccurate one (0.40). Because the imputation omits the outcome, Rubin's rules also overstate the variation of the estimates, so the tests are conservative: the type I error was below 2% in every scenario, against 5% nominal. A significant association therefore holds up once the exposure uncertainty is allowed for, although misclassification between categories can carry part of one category's effect into another's contrast. A non-significant one may reflect a lack of power: the power was below 5% in 52 of the 72 simulated comparisons with an effect, and near 0% with the inaccurate exposure model. Estimating the effect of the true exposure requires a measurement-error correction, such as regression calibration on the probabilities, whose validity rests on the probabilities being correct.
 
 ### Data Ingestion Functions
 
@@ -999,7 +1060,7 @@ See the `examples/` folder for complete working examples demonstrating nitrate, 
 - ✅ **Population weighting**: Weight exposures by private vs. public well usage
 
 ### Quality & Reproducibility
-- ✅ **Extensive testing**: 100% line coverage with 1191 expectations in 389 automated tests
+- ✅ **Extensive testing**: 100% line coverage with 1332 expectations in 415 automated tests
 - ✅ **Reproducible results**: Seed control and comprehensive output saving
 - ✅ **CI/CD pipeline**: Automated testing and coverage analysis on Linux (GitLab CI, rocker/geospatial container)
 - ✅ **Documentation**: Complete pkgdown website with examples and vignettes
@@ -1495,6 +1556,14 @@ results <- perform_sensitivity_analysis(
 - **terra R Package**: https://rspatial.github.io/terra/
 - **exactextractr R Package**: https://isciences.gitlab.io/exactextractr/
 
+## Statistical Validation
+
+Three kinds of evidence support the statistical results of geoExposeR:
+
+1. **An independent re-implementation.** `tests/testthat/test-workflow.R` re-implements each step from the formulas in the documentation for a fixed-effects linear model (lognormal category probabilities, population weighting, seeded draws, one model per imputed dataset, and Rubin's rules checked with `mice::pool.scalar()`) and requires the package's pooled results to agree to within 1e-10. It also checks that the drawn categories follow their probabilities, and that known exposures (probabilities of 0 and 1) reproduce the complete-data fit with no between-imputation variance.
+2. **A simulation study.** `scripts/simulation/` estimates bias, empirical and model-based standard errors, coverage, type I error and power, with Monte Carlo standard errors, for geoExposeR, an analysis that knows the true exposure, and a naive analysis of each unit's most probable category. It finds that the analysis of the true exposure is nearly valid (slightly liberal with 50 units), and that the estimates of geoExposeR converge to an attenuated limit, with conservative tests (type I error below 2%) of low power. The naive analysis is less attenuated and more powerful where it can be estimated, but often cannot estimate the effect of a category that is rarely the most probable one; geoExposeR had no power there either. The design follows the ADEMP structure of Morris and others (2019); the design and all results are in [scripts/simulation/README.md](scripts/simulation/README.md).
+3. **The worked example.** `scripts/example_analyses/` repeats the example of the SoftwareX paper with 3 to 200 imputations and 50 seeds each, compares it with a naive analysis of each county's most probable category (which cannot estimate either effect there), and varies `default_sdlog`, `min_concentration` and the handling of measured zeros; see [scripts/example_analyses/README.md](scripts/example_analyses/README.md).
+
 ## Running Tests
 
 The package includes comprehensive tests to ensure reliability and correctness. All tests use synthetic dummy data and run quickly for efficient development and CI/CD workflows.
@@ -1558,32 +1627,39 @@ Tests are configured for speed and reliability:
 A successful test run (`devtools::test()`) will show one line per test file, with the pooled results that one test prints:
 ```
 ✔ | F W  S  OK | Context
-✔ |        183 | data-ingestion [1.0s]
-✔ |         82 | data-loading
+✔ |        183 | data-ingestion [1.1s]
+✔ |         94 | data-loading
 ⠹ |          3 | Test perform_sensitivity_analysis with comprehensive coverage
 --- Pooled Analysis Results ---
 $BWT
-  term      q.mi    se.mi statistic  conf.low conf.high   p.value
-1 5-10 14.641932 39.77041 0.3681614 -72.92239  102.2063 0.7197590
-2  10+  7.061721 44.69140 0.1580107 -89.74262  103.8661 0.8769384
+  term      q.mi    se.mi statistic  conf.low conf.high   p.value       df m
+1 5-10 14.226911 39.89432  0.356615 -73.70551  102.1593 0.7282042 10.87267 5
+2  10+  7.044115 44.65395  0.157749 -89.66210  103.7503 0.8771363 12.69363 5
+      ubar        b      riv       fmi
+1 626.2086 804.4566 1.541576 0.6632673
+2 874.6484 932.7723 1.279745 0.6172555
 
 $OEGEST
-  term        q.mi     se.mi  statistic   conf.low conf.high   p.value
-1 5-10 -0.02647891 0.1420687 -0.1863810 -0.3189409 0.2659831 0.8536366
-2  10+ -0.02328979 0.1665429 -0.1398426 -0.3652842 0.3187046 0.8898402
+  term        q.mi     se.mi  statistic   conf.low conf.high   p.value       df
+1 5-10 -0.02734706 0.1429485 -0.1913071 -0.3221758 0.2674817 0.8498735 24.31543
+2  10+ -0.02401736 0.1667565 -0.1440265 -0.3665847 0.3185500 0.8865765 26.32453
+  m       ubar           b       riv       fmi
+1 5 0.01214630 0.006906640 0.6823451 0.4491134
+2 5 0.01696808 0.009033042 0.6388259 0.4314236
 
 -----------------------------
 [1] "Checking results for target: BWT"
 [1] "Checking results for target: OEGEST"
-✔ |        651 | Test perform_sensitivity_analysis with comprehensive coverage [7.4s]
-✔ |         96 | imputation
-✔ |         50 | regression [9.8s]
+✔ |        663 | Test perform_sensitivity_analysis with comprehensive coverage [6.6s]
+✔ |        136 | imputation
+✔ |         82 | regression [9.0s]
 ✔ |        129 | validation
+✔ |         45 | workflow [1.1s]
 
 ══ Results ═════════════════════════════════════════════════════════════════════
 Duration: 19.5 s
 
-[ FAIL 0 | WARN 0 | SKIP 0 | PASS 1191 ]
+[ FAIL 0 | WARN 0 | SKIP 0 | PASS 1332 ]
 ```
 
 ### Continuous Integration
@@ -1788,13 +1864,25 @@ Angley, M., Zhang, Y., Nigra, A. E., Lombard, M. A., Gribble, M. O., Lu, L., Unv
 
 Rubin, D.B., 1987, Multiple imputation for nonresponse in surveys: New York, John Wiley & Sons, https://doi.org/10.1002/9780470316696.
 
+Cole, S.R., Chu, H., and Greenland, S., 2006, Multiple-imputation for measurement-error correction: International Journal of Epidemiology, v. 35, no. 4, p. 1074–1081, https://doi.org/10.1093/ije/dyl097.
+
+Meng, X.-L., 1994, Multiple-imputation inferences with uncongenial sources of input: Statistical Science, v. 9, no. 4, p. 538–558, https://doi.org/10.1214/ss/1177010269.
+
+Moons, K.G.M., Donders, R.A.R.T., Stijnen, T., and Harrell, F.E., Jr., 2006, Using the outcome for imputation of missing predictor values was preferred: Journal of Clinical Epidemiology, v. 59, no. 10, p. 1092–1101, https://doi.org/10.1016/j.jclinepi.2006.01.009.
+
+Morris, T.P., White, I.R., and Crowther, M.J., 2019, Using simulation studies to evaluate statistical methods: Statistics in Medicine, v. 38, no. 11, p. 2074–2102, https://doi.org/10.1002/sim.8086.
+
+von Hippel, P.T., 2020, How many imputations do you need? A two-stage calculation using a quadratic rule: Sociological Methods & Research, v. 49, no. 3, p. 699–718, https://doi.org/10.1177/0049124117747303.
+
+White, I.R., Royston, P., and Wood, A.M., 2011, Multiple imputation using chained equations—Issues and guidance for practice: Statistics in Medicine, v. 30, no. 4, p. 377–399, https://doi.org/10.1002/sim.4067.
+
 van Buuren, S., and Groothuis-Oudshoorn, K., 2011, mice—Multivariate imputation by chained equations in R: Journal of Statistical Software, v. 45, no. 3, p. 1–67, https://doi.org/10.18637/jss.v045.i03.
 
 Bates, D., Mächler, M., Bolker, B., and Walker, S., 2015, Fitting linear mixed-effects models using lme4: Journal of Statistical Software, v. 67, no. 1, p. 1–48, https://doi.org/10.18637/jss.v067.i01.
 
 Venables, W.N., and Ripley, B.D., 2002, Modern applied statistics with S (4th ed.): New York, Springer, https://doi.org/10.1007/978-0-387-21706-2. [multinomial logistic regression via the `nnet` package]
 
-Elff, M., 2024, mclogit—Multinomial logit models, with or without random effects or overdispersion: R package, https://doi.org/10.32614/CRAN.package.mclogit.
+Elff, M., 2025, mclogit—Multinomial logit models, with or without random effects or overdispersion: R package version 0.9.15, https://doi.org/10.32614/CRAN.package.mclogit.
 
 ### Data Sources
 
@@ -1802,9 +1890,9 @@ Lombard, M.A., 2021, Data used to model and map arsenic concentration exceedance
 
 Johnson, T.D., and Belitz, K., 2019, Domestic well locations and populations served in the contiguous U.S.—Datasets for decadal years 2000 and 2010: U.S. Geological Survey data release, https://doi.org/10.5066/P9FSLU3B.
 
-DeSimone, L.A., McMahon, P.B., and Rosen, M.R., 2014, The quality of our Nation's waters—Water quality in principal aquifers of the United States, 1991–2010: U.S. Geological Survey Circular 1360, 151 p., https://pubs.usgs.gov/circ/1360/.
+DeSimone, L.A., McMahon, P.B., and Rosen, M.R., 2015, The quality of our Nation's waters—Water quality in principal aquifers of the United States, 1991–2010: U.S. Geological Survey Circular 1360, 151 p., https://pubs.usgs.gov/circ/1360/.
 
-Ravalli, F., Yu, Y., Bostick, B. C., Chillrud, S. N., Schilling, K., Basu, A., Navas-Acien, A., and Nigra, A. E., 2022, Sociodemographic inequalities in uranium and other metals in community water systems across the USA, 2006-11: a cross-sectional study: a cross-sectional study. The Lancet Planetary Health, 6(4), e320–e330, https://doi.org/10.1016/S2542-5196(22)00043-2
+Ravalli, F., Yu, Y., Bostick, B. C., Chillrud, S. N., Schilling, K., Basu, A., Navas-Acien, A., and Nigra, A. E., 2022, Sociodemographic inequalities in uranium and other metals in community water systems across the USA, 2006-11: a cross-sectional study. The Lancet Planetary Health, 6(4), e320–e330, https://doi.org/10.1016/S2542-5196(22)00043-2
 
 ### R Packages and Resources
 
@@ -1812,10 +1900,10 @@ R Core Team, 2024, R: A language and environment for statistical computing: Vien
 
 Wickham, H., and Bryan, J., 2023, R packages (2nd ed.): Sebastopol, California, O'Reilly Media, https://r-pkgs.org/.
 
-Barrett, T., Dowle, M., Srinivasan, A., Gorecki, J., Chirico, M., Hocking, T., Schwendinger, B., and Krylov, I., 2025, data.table—Extension of data.frame: R package version 1.17.99, https://r-datatable.com.
+Barrett, T., Dowle, M., Srinivasan, A., Gorecki, J., Chirico, M., Hocking, T., Schwendinger, B., and Krylov, I., 2026, data.table—Extension of data.frame: R package version 1.18.4, https://doi.org/10.32614/CRAN.package.data.table.
 
-Hijmans, R.J., 2024, terra—Spatial data analysis: R package version 1.7-78, https://CRAN.R-project.org/package=terra.
+Hijmans, R.J., 2026, terra—Spatial data analysis: R package version 1.8-93, https://doi.org/10.32614/CRAN.package.terra.
 
-Pebesma, E., and Bivand, R., 2024, sf—Simple features for R: R package version 1.0-16, https://CRAN.R-project.org/package=sf.
+Pebesma, E., and Bivand, R., 2026, sf—Simple features for R: R package version 1.0-24, https://doi.org/10.32614/CRAN.package.sf.
 
-Baston, D., 2024, exactextractr—Fast extraction from raster datasets using polygons: R package version 0.10.0, https://CRAN.R-project.org/package=exactextractr.
+Baston, D., 2025, exactextractr—Fast extraction from raster datasets using polygons: R package version 0.10.1, https://doi.org/10.32614/CRAN.package.exactextractr.

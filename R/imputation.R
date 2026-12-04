@@ -20,6 +20,11 @@
 #' number and a few of their identifiers. When no health record can receive an
 #' exposure, the function stops with an error instead.
 #'
+#' The categories are drawn by [draw_exposure_categories()], and each dataset
+#' is built by [build_imputed_dataset()]. [perform_sensitivity_analysis()]
+#' calls those two functions itself, so that it holds one imputed dataset at a
+#' time; this function builds all of them, with the same result.
+#'
 #' @param datmatx_prob Data frame containing probability data with geographic
 #'   identifiers
 #' @param rasterprob_combined Matrix of combined probability distributions,
@@ -52,6 +57,59 @@ impute_exposure <- function(
   id_col,
   record_id_col,
   exposure_level_col,
+  apply_imputation_fallback
+) {
+  exposure_draws <- draw_exposure_categories(
+    datmatx_prob = datmatx_prob,
+    rasterprob_combined = rasterprob_combined,
+    cellpop = cellpop,
+    births = births,
+    ndraws = ndraws,
+    cat_label = cat_label,
+    id_col = id_col,
+    record_id_col = record_id_col,
+    apply_imputation_fallback = apply_imputation_fallback
+  )
+  lapply(seq_len(ndraws), function(j) {
+    build_imputed_dataset(
+      births = births,
+      exposure_draws = exposure_draws,
+      j = j,
+      record_id_col = record_id_col,
+      exposure_level_col = exposure_level_col,
+      apply_imputation_fallback = apply_imputation_fallback
+    )
+  })
+}
+
+#' Draw the Exposure Categories of Every Unit
+#'
+#' Computes each unit's probability vector and draws one category per imputed
+#' dataset (see [impute_exposure()] for the rules), then reports the health
+#' records that cannot receive an imputed exposure. Only the unit-by-draw
+#' matrix of category codes is kept, so the imputed datasets themselves can be
+#' built one at a time with [build_imputed_dataset()].
+#'
+#' @inheritParams impute_exposure
+#' @return A list with `unit_ids` (the units, in probability-file order),
+#'   `draws` (an integer matrix of category codes, one row per unit and one
+#'   column per imputed dataset; `NA` for a unit without a valid probability
+#'   vector), `valid_units` (the units with a valid probability vector),
+#'   `retained` (a logical vector over the rows of `births`: the records that
+#'   are in every imputed dataset), `matched` (the records whose unit has a
+#'   valid probability vector, and so is imputed rather than given the
+#'   fallback category) and `cat_label`.
+#'
+#' @keywords internal
+draw_exposure_categories <- function(
+  datmatx_prob,
+  rasterprob_combined,
+  cellpop,
+  births,
+  ndraws,
+  cat_label,
+  id_col,
+  record_id_col,
   apply_imputation_fallback
 ) {
   # Get unique counties and setup
@@ -163,71 +221,94 @@ impute_exposure <- function(
       },
       call. = FALSE
     )
-  }
-  # Pre-allocate results list
-  imputed_datasets <- vector("list", ndraws)
-  # Create imputed datasets efficiently
-  for (j in seq_len(ndraws)) {
-    # Create exposure assignments for this draw
-    exposure_draw_df <- data.frame(
-      countyID = county_id_list,
-      temp_as_level = factor(
-        exposure_temp[, j],
-        levels = seq_len(ncats),
-        labels = cat_label
-      ),
-      stringsAsFactors = FALSE
-    )
-    # Set proper column name
-    names(exposure_draw_df)[2] <- exposure_level_col
-    # Merge with births data
-    imputed_datasets[[j]] <- merge(
-      births,
-      exposure_draw_df,
-      by.x = record_id_col,
-      by.y = "countyID",
-      all.x = TRUE,
-      sort = FALSE
-    )
-  }
-  # Check if fallback imputation is needed
-  if (apply_imputation_fallback) {
-    if (
-      any(
-        sapply(
-          imputed_datasets,
-          function(x) any(is.na(x[[exposure_level_col]]))
-        )
-      )
-    ) {
+    # These records have no exposure in any imputed dataset
+    if (apply_imputation_fallback) {
       message(
         "Some exposure levels are NA after initial imputation, ",
         "filling with most common category"
       )
-      # fill missing exposure levels with most common category
-      for (j in seq_along(imputed_datasets)) {
-        # Find the most common category in the current dataset. The counts
-        # follow the order of cat_label (the factor levels), and which.max()
-        # takes the first maximum, so a tie goes to the earlier label.
-        category_counts <- table(imputed_datasets[[j]][[exposure_level_col]])
-        most_common_cat <- names(category_counts)[which.max(category_counts)]
-        # Fill NAs with the most common category
-        na_idx <- is.na(imputed_datasets[[j]][[exposure_level_col]])
-        imputed_datasets[[j]][[exposure_level_col]][na_idx] <- most_common_cat
-      }
     }
+  }
+  list(
+    unit_ids = county_id_list,
+    draws = exposure_temp,
+    valid_units = valid_units,
+    retained = apply_imputation_fallback | !(no_unit | no_prob),
+    matched = !(no_unit | no_prob),
+    cat_label = cat_label
+  )
+}
+
+#' Build One Imputed Dataset
+#'
+#' Merges the categories drawn for imputed dataset `j` onto the health records.
+#' A record without an imputed exposure (see [draw_exposure_categories()]) gets
+#' the dataset's most common category when `apply_imputation_fallback` is
+#' `TRUE` (a tie goes to the category that comes first in `cat_label`), and is
+#' dropped otherwise.
+#'
+#' @param births Data frame containing birth records
+#' @param exposure_draws The result of [draw_exposure_categories()]
+#' @param j The imputed dataset to build: a column of `exposure_draws$draws`
+#' @param record_id_col Column name for matching identifier in health data
+#' @param exposure_level_col Column name for exposure level variable
+#' @param apply_imputation_fallback Logical: fill a missing exposure with the
+#'   dataset's most common category (`TRUE`) or drop the record (`FALSE`)
+#' @return The imputed dataset: `births` with the exposure column added
+#'
+#' @keywords internal
+build_imputed_dataset <- function(
+  births,
+  exposure_draws,
+  j,
+  record_id_col,
+  exposure_level_col,
+  apply_imputation_fallback
+) {
+  cat_label <- exposure_draws$cat_label
+  # Create exposure assignments for this draw
+  exposure_draw_df <- data.frame(
+    countyID = exposure_draws$unit_ids,
+    temp_as_level = factor(
+      exposure_draws$draws[, j],
+      levels = seq_along(cat_label),
+      labels = cat_label
+    ),
+    stringsAsFactors = FALSE
+  )
+  # Set proper column name
+  names(exposure_draw_df)[2] <- exposure_level_col
+  # Merge with births data
+  dataset <- merge(
+    births,
+    exposure_draw_df,
+    by.x = record_id_col,
+    by.y = "countyID",
+    all.x = TRUE,
+    sort = FALSE
+  )
+  na_idx <- is.na(dataset[[exposure_level_col]])
+  if (!any(na_idx)) {
+    return(dataset)
+  }
+  if (apply_imputation_fallback) {
+    # Fill missing exposure levels with the most common category of this
+    # dataset. The counts follow the order of cat_label (the factor levels),
+    # and which.max() takes the first maximum, so a tie goes to the earlier
+    # label.
+    category_counts <- table(dataset[[exposure_level_col]])
+    most_common_cat <- names(category_counts)[which.max(category_counts)]
+    dataset[[exposure_level_col]][na_idx] <- most_common_cat
   } else {
     # Remove rows with missing exposure levels. `keep_rows` is a single
     # symbol, so data.table evaluates it in this scope rather than as a column
-    # of the health data (a column named `j`, `imputed_datasets` or
+    # of the health data (a column named `j`, `dataset` or
     # `exposure_level_col` would otherwise be used instead of the local
     # variable).
-    for (j in seq_along(imputed_datasets)) {
-      keep_rows <- !is.na(imputed_datasets[[j]][[exposure_level_col]])
-      imputed_datasets[[j]] <- imputed_datasets[[j]][keep_rows, , drop = FALSE]
-    }
+    keep_rows <- !na_idx
+    dataset <- dataset[keep_rows, , drop = FALSE]
   }
-  return(imputed_datasets)
+  dataset
 }
 
 #' Impute Additional Variables Using MICE
@@ -242,17 +323,21 @@ impute_exposure <- function(
 #' imputed text variable is written back as text. A variable with no missing
 #' values in a draw is left as it is.
 #'
-#' Two limitations follow from how mice is called:
-#' \itemize{
-#'   \item Only the first completed dataset of each mice run is used, so the
-#'     covariates are imputed once per exposure draw. `mice_m` above 1 adds
-#'     run time but no extra imputations.
-#'   \item mice reseeds the random number generator with `seed` on every
-#'     call. When the data passed to mice are the same in every draw (for
-#'     example, when the exposure is not among `mice_covs`), every draw gets
-#'     the same imputed values, so the uncertainty of the covariate imputation
-#'     is not propagated.
-#' }
+#' Each exposure draw gets its own covariate imputation: the mice call of draw
+#' `j` is seeded with [draw_seed()]`(seed, j)`, that is `seed + j - 1`, so the
+#' imputed covariate values differ between draws and Rubin's rules, applied
+#' over the draws, propagate the uncertainty of the covariate imputation along
+#' with that of the exposure. Only the first completed dataset of each mice
+#' run is used, so `mice_m` above 1 adds run time but no imputations.
+#'
+#' `mice_method` is the method for the variable being imputed. Other
+#' incomplete columns among its predictors (for example, an outcome with
+#' missing values) are imputed alongside it with mice's default method for
+#' their type, but only the variable itself is written back. The
+#' deterministic methods `"mean"` and `"norm.predict"` give the same values
+#' whatever the seed, so with them the draws differ only through their
+#' predictors, and the uncertainty of the covariate imputation is not
+#' propagated.
 #'
 #' A warning is raised, once per variable and draw, when no `mice_covs`
 #' column is available, when mice fails, and when missing values remain after
@@ -270,10 +355,12 @@ impute_exposure <- function(
 #'   Details)
 #' @param mice_maxit Maximum MICE iterations
 #' @param mice_method MICE imputation method
-#' @param seed Random seed passed to every [mice::mice()] call, or `NULL` for
-#'   no seed
+#' @param seed Base random seed: the mice call of draw `j` uses
+#'   `draw_seed(seed, j)`. `NULL` for no seed.
 #' @param check_birth_cols Logical indicating whether to check if
 #'   impute_vars exist in the birth data
+#' @param draw_ids The draw numbers of `imputed_datasets`, used for the seeds
+#'   and in messages. Defaults to `seq_along(imputed_datasets)`.
 #' @return List of datasets with additional variables imputed
 #'
 #' @keywords internal
@@ -286,7 +373,8 @@ impute_additional_variables <- function(
   mice_maxit,
   mice_method,
   seed,
-  check_birth_cols = TRUE
+  check_birth_cols = TRUE,
+  draw_ids = seq_along(imputed_datasets)
 ) {
   if (check_birth_cols) {
     # Validate input variables
@@ -298,12 +386,11 @@ impute_additional_variables <- function(
       )
     }
   }
-  # mice() takes NA, not NULL, for "no seed"
-  mice_seed <- if (is.null(seed)) NA else seed
 
   # Process each variable to impute
   for (var in impute_vars) {
     for (j in seq_along(imputed_datasets)) {
+      draw <- draw_ids[j]
       # Only impute if there are missing values
       if (var %in% names(imputed_datasets[[j]]) &&
             !anyNA(imputed_datasets[[j]][[var]])) {
@@ -318,7 +405,7 @@ impute_additional_variables <- function(
       if (length(available_covs) == 0) {
         warning(
           "No MICE covariates available for variable ", var,
-          " in draw ", j
+          " in draw ", draw
         )
         next
       }
@@ -330,22 +417,30 @@ impute_additional_variables <- function(
       var_data[] <- lapply(var_data, function(x) {
         if (is.character(x)) factor(x) else x
       })
-      # Run MICE imputation with error handling
+      # mice_method imputes `var`. Other incomplete columns, such as an
+      # outcome among the default predictors, are imputed alongside it with
+      # mice's default method for their type, so that a method meant for
+      # `var` (e.g. "logreg") is not applied to them; only `var` is kept.
+      method <- mice::make.method(var_data)
+      method[var] <- mice_method
+      # Run MICE imputation with error handling. Each draw has its own seed,
+      # so that the draws get different covariate imputations. mice() takes
+      # NA, not NULL, for "no seed".
       mice_result <- tryCatch({
         suppressWarnings(
           mice::mice(
             var_data,
             m = mice_m,
             maxit = mice_maxit,
-            method = mice_method,
-            seed = mice_seed,
+            method = method,
+            seed = draw_seed(seed, draw),
             printFlag = FALSE
           )
         )
       }, error = function(e) {
         warning(
           "MICE failed for variable ", var,
-          " in draw ", j, ": ", e$message
+          " in draw ", draw, ": ", e$message
         )
         return(NULL)
       })
@@ -364,7 +459,7 @@ impute_additional_variables <- function(
           reasons <- unique(events$meth[events$out == var])
           warning(
             "MICE left ", n_left, " missing value(s) in variable ", var,
-            " in draw ", j,
+            " in draw ", draw,
             if (length(reasons) > 0) {
               paste0(
                 " (mice logged it as ", paste(reasons, collapse = ", "), ")"
@@ -379,6 +474,54 @@ impute_additional_variables <- function(
   return(imputed_datasets)
 }
 
+#' Seed of the Covariate Imputation of One Exposure Draw
+#'
+#' Draw `j` uses `seed + j - 1`, wrapped back into R's integer range when that
+#' sum exceeds it, so the first draw uses `seed` itself and every draw gets its
+#' own seed.
+#'
+#' @param seed The analysis seed: a whole number in R's integer range, or
+#'   `NULL`.
+#' @param draw The draw number (1, 2, ...).
+#' @return An integer seed for [mice::mice()], or `NA` (no seed) when `seed`
+#'   is `NULL`.
+#'
+#' @keywords internal
+draw_seed <- function(seed, draw) {
+  if (is.null(seed)) {
+    return(NA)
+  }
+  value <- as.numeric(seed) + (draw - 1)
+  if (value > .Machine$integer.max) {
+    value <- value - .Machine$integer.max
+  }
+  as.integer(value)
+}
+
+#' Default Predictors for Covariate Imputation
+#'
+#' The variables of the analysis model: the targets and every variable of the
+#' fixed-effects part of `regression_formula` (which includes the imputed
+#' exposure), without the identifier `record_id_col`. Grouping variables that
+#' appear only in random-effects terms are not used.
+#'
+#' @param regression_formula The right-hand side of the regression model, as
+#'   a string or formula.
+#' @param targets The outcome variables.
+#' @param record_id_col The identifier column of the health data.
+#' @return A character vector of column names.
+#'
+#' @keywords internal
+default_mice_covs <- function(regression_formula, targets, record_id_col) {
+  rhs <- if (is.character(regression_formula)) {
+    stats::as.formula(regression_formula)
+  } else {
+    regression_formula
+  }
+  fixed_vars <- all.vars(reformulas::nobars(rhs[[length(rhs)]]))
+  setdiff(unique(c(targets, fixed_vars)), record_id_col)
+}
+
 #' Validate Imputed Datasets
 #'
 #' Internal function to validate that exposure imputation was
@@ -388,43 +531,51 @@ impute_additional_variables <- function(
 #' @param imputed_datasets List of imputed datasets
 #' @param exposure_level_col Column name for exposure level variable
 #' @param cat_label Character vector of valid exposure category labels
+#' @param draw_ids The draw numbers of `imputed_datasets`, used in messages.
+#'   Defaults to `seq_along(imputed_datasets)`.
+#' @param quiet Logical; if `TRUE`, the success message is not printed.
 #'
 #' @keywords internal
 validate_imputed_datasets <- function(
   imputed_datasets,
   exposure_level_col,
-  cat_label
+  cat_label,
+  draw_ids = seq_along(imputed_datasets),
+  quiet = FALSE
 ) {
   for (j in seq_along(imputed_datasets)) {
+    draw <- draw_ids[j]
     # Check that the exposure column exists. merge() renames it (to .x and
     # .y) when the health data already have a column of the same name.
     if (!exposure_level_col %in% names(imputed_datasets[[j]])) {
       stop(
         "Exposure level column '", exposure_level_col, "' not found in ",
-        "draw ", j, ". If the health data already contain a column with this ",
-        "name, rename it or choose another exposure_level_col."
+        "draw ", draw, ". If the health data already contain a column with ",
+        "this name, rename it or choose another exposure_level_col."
       )
     }
     # Check that records are left to analyse
     if (nrow(imputed_datasets[[j]]) == 0) {
-      stop("No health records with an imputed exposure in draw ", j)
+      stop("No health records with an imputed exposure in draw ", draw)
     }
     # Check for missing exposure levels
     if (any(is.na(imputed_datasets[[j]][[exposure_level_col]]))) {
-      stop("Missing values found in exposure level column in draw ", j)
+      stop("Missing values found in exposure level column in draw ", draw)
     }
     # Check for invalid exposure levels
     dataset_levels <- as.character(imputed_datasets[[j]][[exposure_level_col]])
     if (!all(dataset_levels %in% cat_label)) {
       invalid_levels <- setdiff(dataset_levels, cat_label)
       stop(
-        "Invalid exposure levels found in draw ", j, ": ",
+        "Invalid exposure levels found in draw ", draw, ": ",
         paste(invalid_levels, collapse = ", ")
       )
     }
   }
-  message(
-    "All ", length(imputed_datasets),
-    " imputed datasets validated successfully"
-  )
+  if (!quiet) {
+    message(
+      "All ", length(imputed_datasets),
+      " imputed datasets validated successfully"
+    )
+  }
 }

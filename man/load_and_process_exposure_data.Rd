@@ -16,7 +16,8 @@ load_and_process_exposure_data(
   pwell_col,
   id_col,
   conc_cutoffs,
-  format_ids = TRUE
+  format_ids = TRUE,
+  min_concentration = 0.1
 )
 }
 \arguments{
@@ -50,6 +51,9 @@ levels based on concentration data}
 If TRUE (default), each identifier is formatted on its own: whole numbers
 from 1 to 99999 are zero-padded to five digits, other numbers are written
 in full, text identifiers are kept unchanged, and NA stays NA.}
+
+\item{min_concentration}{Floor of the lognormal median of a raw
+concentration (see \code{\link[=calculate_conc_lognormal_params]{calculate_conc_lognormal_params()}}). Default 0.1.}
 }
 \value{
 List containing processed exposure data

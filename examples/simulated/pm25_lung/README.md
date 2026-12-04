@@ -422,15 +422,13 @@ Points to note:
   `~ as.factor(ExposureLevel) + age + female + as.factor(smoking) + urban +
   (1 | unit_id)`, which keeps the confounder and saves run time.
 - **Covariate imputation:** `impute_vars = c("bmi", "income_cat")`,
-  `mice_covs = c("age", "female", "smoking", "FEV1_pctpred",
-  "ExposureLevel")`, `mice_m = 1`, `mice_method = "pmm"`. The imputed
-  covariates are numeric or integer codes. geoExposeR passes the same `seed`
-  to the mice() call of every exposure draw, so when the data given to mice
-  are identical in every draw, every draw gets the same imputed values and
-  the covariate-imputation uncertainty is lost. Listing `ExposureLevel`
-  (which differs between draws) and the outcome in `mice_covs` avoids this.
-  Only the first completed dataset of each mice() call is used, so
-  `mice_m = 1` is enough.
+  `mice_covs = c("age", "female", "smoking", "FEV1_pctpred", "ExposureLevel")`,
+  `mice_m = 1`, `mice_method = "pmm"`. The imputed covariates are numeric or
+  integer codes. geoExposeR seeds the mice() call of exposure draw j with
+  `seed + j - 1`, so each draw gets its own covariate imputations. `mice_covs`
+  includes the outcome and `ExposureLevel`, as does the default
+  (`mice_covs = NULL`: the variables of the analysis model). Only the first
+  completed dataset of each mice() call is used, so `mice_m = 1` is enough.
 - `urban` is already a 0/1 column, so no `rucc_col` is needed.
 - `output_dir`: the parent folder must exist, and `<target>_pooled_results.csv`
   is overwritten, so give every call its own folder.

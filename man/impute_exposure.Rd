@@ -71,5 +71,10 @@ Health records whose identifier matches no unit, or whose unit has no valid
 probability vector, receive no imputed exposure. A warning gives their
 number and a few of their identifiers. When no health record can receive an
 exposure, the function stops with an error instead.
+
+The categories are drawn by \code{\link[=draw_exposure_categories]{draw_exposure_categories()}}, and each dataset
+is built by \code{\link[=build_imputed_dataset]{build_imputed_dataset()}}. \code{\link[=perform_sensitivity_analysis]{perform_sensitivity_analysis()}}
+calls those two functions itself, so that it holds one imputed dataset at a
+time; this function builds all of them, with the same result.
 }
 \keyword{internal}

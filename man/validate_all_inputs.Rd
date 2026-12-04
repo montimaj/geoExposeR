@@ -22,6 +22,7 @@ validate_all_inputs(
   conc_sd_col = NULL,
   conc_raw_col = NULL,
   default_sdlog = 1,
+  min_concentration = 0.1,
   seed = NULL,
   cat_label = NULL,
   exposure_level_col = "ExposureLevel",
@@ -76,6 +77,9 @@ models, or \code{NULL} for a linear model}
 \item{conc_raw_col}{Column name for raw concentration values}
 
 \item{default_sdlog}{Default lognormal sdlog}
+
+\item{min_concentration}{Floor of the lognormal median of a raw
+concentration (\code{conc_raw_col})}
 
 \item{seed}{Random seed for reproducibility}
 

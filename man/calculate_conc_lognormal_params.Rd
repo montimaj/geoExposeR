@@ -9,7 +9,8 @@ calculate_conc_lognormal_params(
   conc_mean_col,
   conc_sd_col,
   conc_raw_col = NULL,
-  default_sdlog = 1
+  default_sdlog = 1,
+  min_concentration = 0.1
 )
 }
 \arguments{
@@ -22,6 +23,9 @@ calculate_conc_lognormal_params(
 \item{conc_raw_col}{Column name for raw concentration values (optional)}
 
 \item{default_sdlog}{Default sdlog value (default: 1.0)}
+
+\item{min_concentration}{Floor of the lognormal median of a raw
+concentration (default: 0.1, which changes no value).}
 }
 \value{
 Modified concentration data frame with lognormal parameters
@@ -36,8 +40,14 @@ are kept as they are, and an existing meanlog column takes precedence over
 missing, since then no unit has a measured concentration).
 }
 \details{
-The meanlog is \code{log(concentration + 0.1)}, so a measured concentration of
-0 gives \code{log(0.1)}. Missing and negative concentrations give an \code{NA}
+The meanlog is \code{log(max(concentration + 0.1, min_concentration))}: the
+measured value plus 0.1 is the median of the lognormal distribution, and
+\code{min_concentration} is a floor for that median. With the default floor,
+0.1, a measured concentration of 0 (for example a non-detect recorded as 0)
+gives \code{log(0.1)} and other values are unchanged, as with any smaller floor;
+a larger floor, such as half the detection or reporting limit, raises every
+median below it (that is, every concentration below the floor minus 0.1),
+zeros included, to the floor. Missing and negative concentrations give an \code{NA}
 meanlog, and \code{\link[=create_weighted_prob_matrix]{create_weighted_prob_matrix()}} then gives those rows the
 modeled probabilities alone. Negative values also raise a warning.
 }

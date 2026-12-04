@@ -69,7 +69,16 @@ analysis_args <- function(f, ...) {
 }
 
 run_analysis <- function(f, ...) {
-  do.call(perform_sensitivity_analysis, analysis_args(f, ...))
+  # These fixed-effects models have several records per unit; the warning
+  # about that is tested in test-regression.R
+  withCallingHandlers(
+    do.call(perform_sensitivity_analysis, analysis_args(f, ...)),
+    warning = function(w) {
+      if (grepl("^model_type = \"fixed\"", conditionMessage(w))) {
+        invokeRestart("muffleWarning")
+      }
+    }
+  )
 }
 
 # validate_all_inputs() with the arguments perform_sensitivity_analysis()

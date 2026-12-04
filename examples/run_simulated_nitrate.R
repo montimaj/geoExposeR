@@ -100,7 +100,8 @@ writeLines(c(
   "people or places. The folder is git-ignored and is rewritten on every run."
 ), file.path(output_root, "README.md"))
 
-ndraws <- 5     # 5 keeps the example fast; use 20-100 for real analyses
+ndraws <- 5     # 5 keeps the example fast; for a real analysis, run a pilot
+                # (e.g. 20) and rerun with the ndraws its message suggests
 seed <- 12345   # the package default
 cat_label <- c("<5", "5-10", "10+")   # same length as prob_cols
 cutoffs <- c(5, 10)                    # mg/L as N; 10 is the EPA MCL
@@ -392,10 +393,10 @@ calls$E <- call_with("E_ga_category_mblogit",
                      model_family = "multinomial", regression_formula = f_small,
                      default_sdlog = sdlog_cal)
 # F. Covariate imputation with MICE. The imputed covariates are numeric (bmi)
-#    or integer codes (educ). mice_covs includes the outcome and
-#    ExposureLevel, a column that differs between exposure draws, so each draw
-#    gets its own covariate imputations. mice_m = 1: each exposure draw uses
-#    one completed dataset.
+#    or integer codes (educ). mice_covs includes the outcome and ExposureLevel,
+#    as does the default (NULL: the variables of the analysis model). Exposure
+#    draw j gets its own covariate imputations (mice seed = seed + j - 1).
+#    mice_m = 1: each exposure draw uses one completed dataset.
 calls$F <- call_with("F_mice_covariates",
                      birth_data_txt = health_all_txt, targets = "BWT",
                      regression_formula = f_full, default_sdlog = sdlog_cal,
@@ -595,6 +596,7 @@ cat("* Rubin's rules add the between-draw variance, so the intervals reflect
   raises lambda a little but analyses fewer births. Covariate imputation (F)
   keeps the births a complete-covariate analysis drops; it does not change the
   exposure attenuation.
-* With ndraws = 5 the pooled values are noisy; use 20-100 draws in practice.
+* With ndraws = 5 the pooled values are noisy; in practice, run a pilot (e.g.
+  ndraws = 20) and rerun with the ndraws that its message suggests.
 ")
 cat("Outputs:", normalizePath(output_root), "\n")

@@ -24,10 +24,13 @@
 #' identifying the outcome category (relative to the reference level) that each
 #' pooled estimate refers to.
 #'
-#' An imputed dataset in which the records the model uses fall in fewer than
-#' two exposure categories has no exposure contrast. It is skipped with a
-#' warning (see [drop_single_category_datasets()]), and the exposure terms are
-#' pooled over the remaining datasets.
+#' Every pooled exposure coefficient is a contrast with the reference category,
+#' so an imputed dataset is skipped, with a warning, when the records the model
+#' uses there fall in fewer than two exposure categories (no exposure contrast)
+#' or include no record in the reference category (the model would contrast
+#' the other categories with a different baseline). The exposure terms are
+#' pooled over the remaining datasets (see [fit_target_dataset()] and
+#' [pool_target_fits()]).
 #'
 #' Categorical targets are converted to factors before fitting: a character
 #' target of a `"binomial"` or `"quasibinomial"` model, and any non-factor
@@ -40,6 +43,11 @@
 #' The exposure coefficients are found by the names the model gives the
 #' exposure factor, `as.factor(<exposure_level_col>)<category>`, so
 #' `regression_formula` must write the exposure that way.
+#'
+#' [perform_sensitivity_analysis()] does not call this function: it fits each
+#' imputed dataset as soon as it is built, with the same helpers, so that only
+#' one imputed dataset is held in memory. This function fits stacked imputed
+#' datasets with the same result.
 #'
 #' @param births A data frame containing the birth data with imputation
 #'   identifiers.
@@ -69,7 +77,8 @@
 #'   coefficient is estimated in any of the target's models, for example
 #'   because the exposure is aliased with a unit-level term such as a fixed
 #'   effect of the exposure units. Each data frame is also written, as
-#'   returned, to `<target>_pooled_results.csv` in `output_dir`.
+#'   returned, to `<target>_pooled_results.csv` in `output_dir`. See
+#'   [pool_estimates_by_term()] for its columns.
 #'
 #' @keywords internal
 regression_analysis <- function(
@@ -109,6 +118,61 @@ regression_analysis <- function(
       "exposure data."
     )
   }
+  # A plain data frame: data.table would evaluate row filters with the data's
+  # columns in scope
+  births <- as.data.frame(births)
+  spec <- regression_spec(
+    targets, cat_label, exposure_level_col, regression_formula, model_type,
+    model_family
+  )
+  # Exposure coefficients are contrasts with the reference (first) category:
+  # the first level that as.factor() gives the exposure in the model formula
+  # (numeric codes sort numerically)
+  ref_level <- levels(as.factor(births[[exposure_level_col]]))[1]
+  # The imputed datasets, in the order of their identifiers
+  dataset_ids <- sort(unique(births$.id))
+  # Initialize results list
+  results <- vector("list", length(targets))
+  names(results) <- targets
+  # Process each target variable
+  for (var in targets) {
+    message("Processing target variable: ", var)
+    full_formula <- spec$formulas[[var]]
+    # For categorical models, coerce the response into a factor so that
+    # glm()/glmer()/multinom()/mblogit() can model it (see
+    # outcome_needs_factor()). The first factor level is the reference.
+    if (outcome_needs_factor(births[[var]], spec)) {
+      births[[var]] <- factor(births[[var]])
+    }
+    # A binomial model contrasts the first category with all the others
+    # combined, so a third category would silently join the events
+    check_binomial_outcome(births, var, full_formula, spec)
+    # Fit the target in each imputed dataset
+    fits <- vector("list", length(dataset_ids))
+    for (k in seq_along(dataset_ids)) {
+      in_dataset <- births$.id == dataset_ids[k]
+      fits[[k]] <- fit_target_dataset(
+        births[in_dataset, , drop = FALSE], var, full_formula, ref_level, spec,
+        need_df = !any_fitted(fits)
+      )
+    }
+    results[var] <- list(pool_target_fits(
+      fits, var, full_formula, ref_level, spec, output_dir
+    ))
+  }
+  return(results)
+}
+
+#' Regression Settings Shared by All Targets
+#'
+#' @inheritParams regression_analysis
+#' @return A list with the model formula of each target (`formulas`), the
+#'   multinomial flag, the family object, the binomial flag, the exposure
+#'   coefficient names (`exposure_terms`) and the arguments it was given.
+#'
+#' @keywords internal
+regression_spec <- function(targets, cat_label, exposure_level_col,
+                            regression_formula, model_type, model_family) {
   # Multinomial (multi-level categorical) outcomes use dedicated engines
   # (nnet::multinom, mclogit::mblogit) rather than a stats family object.
   is_multinomial <- is_multinomial_spec(model_family)
@@ -116,213 +180,287 @@ regression_analysis <- function(
   family_obj <- if (is_multinomial) NULL else resolve_model_family(model_family)
   is_binomial <- !is.null(family_obj) &&
     family_obj$family %in% c("binomial", "quasibinomial")
-  # Pre-compute exposure factor terms to avoid repeated string operations
-  exposure_terms <- paste0("as.factor(", exposure_level_col, ")", cat_label)
-  # Exposure coefficients are contrasts with the reference (first) category.
-  # Each target's models are checked for it below (warn_absent_reference()).
-  # It is the first level that as.factor() gives the exposure in the model
-  # formula (numeric codes sort numerically).
-  ref_level <- levels(as.factor(births[[exposure_level_col]]))[1]
-  # Initialize results list
-  results <- vector("list", length(targets))
-  names(results) <- targets
-  # Process each target variable
-  for (var in targets) {
-    message("Processing target variable: ", var)
-    # Create formula for current target. The response is quoted, so a target
-    # name that is not a syntactic R name (e.g. "Birth Weight") still parses.
+  # Create formula for each target. The response is quoted, so a target name
+  # that is not a syntactic R name (e.g. "Birth Weight") still parses.
+  formulas <- lapply(targets, function(var) {
     response <- paste0("`", var, "`")
-    full_formula <- if (is.character(regression_formula)) {
+    if (is.character(regression_formula)) {
       as.formula(paste(response, regression_formula))
     } else {
       update(regression_formula, paste(response, "~ ."))
     }
-    # For categorical models, coerce the response into a factor so that
-    # glm()/glmer()/multinom()/mblogit() can model it: a character binomial
-    # response (e.g. "high"/"normal" read from a text file), and any
-    # non-factor multinomial response (integer or logical codes too, which
-    # mblogit would reject although multinom accepts them). The first factor
-    # level is treated as the reference category.
-    if ((is_binomial && is.character(births[[var]])) ||
-          (is_multinomial && !is.factor(births[[var]]))) {
-      births[[var]] <- factor(births[[var]])
-    }
-    # A binomial model contrasts the first category with all the others
-    # combined, so a third category would silently join the events
-    if (is_binomial && is.factor(births[[var]])) {
-      outcome_levels <- levels(droplevels(
-        births[[var]][model_rows_used(births, full_formula)]
-      ))
-      if (length(outcome_levels) > 2) {
-        stop(
-          "For target '", var, "', the records the model uses have ",
-          length(outcome_levels), " outcome categories (",
-          paste0("'", outcome_levels, "'", collapse = ", "),
-          "), but a binomial model ",
-          "needs two: it would contrast '", outcome_levels[1], "' with all ",
-          "the others combined. Recode the target to two categories, or use ",
-          "model_family = \"multinomial\".",
-          call. = FALSE
-        )
-      }
-    }
-    # Skip imputed datasets with no exposure contrast: the records the model
-    # uses fall in fewer than two exposure categories there
-    fit_data <- drop_single_category_datasets(
-      births, full_formula, exposure_level_col, var
-    )
-    # In a kept dataset whose records lack the reference category, the model
-    # uses a different baseline, so its coefficients are not comparable
-    warn_absent_reference(
-      fit_data, full_formula, exposure_level_col, ref_level, var
-    )
-    # Fit models for each imputed dataset with error handling
-    model_fits <- tryCatch({
-      fit_data %>%
-        dplyr::group_by(.data$.id) %>%
-        dplyr::do(
-          fitmodel = fit_single_model(
-            formula = full_formula,
-            data = .,
-            model_type = model_type,
-            family_obj = family_obj,
-            is_multinomial = is_multinomial
-          )
-        )
-    }, error = function(e) {
-      stop("Model fitting failed for ", var, ": ", e$message)
-    })
-    # Extract coefficients and standard errors more efficiently. Multinomial
-    # models additionally carry a "y.level" column (the outcome category).
-    model_results <- lapply(model_fits$fitmodel, function(model) {
-      model_summary <- tidy_fixed_effects(model, model_type, is_multinomial)
-      keep_cols <- intersect(
-        c("term", "estimate", "std.error", "y.level"),
-        names(model_summary)
-      )
-      # Filter for exposure terms only
-      model_summary[model_summary$term %in% exposure_terms, keep_cols]
-    })
-    # Combine results across imputations
-    combined_results <- do.call(rbind, model_results)
-    if (nrow(combined_results) == 0) {
-      exposure_term <- paste0("as.factor(", exposure_level_col, ")")
-      fixed_labels <- attr(
-        stats::terms(reformulas::nobars(full_formula), allowDotAsName = TRUE),
-        "term.labels"
-      )
-      if (exposure_term %in% fixed_labels) {
-        # The term is in the model (perform_sensitivity_analysis() validates
-        # this), so every one of its coefficients was dropped as aliased
-        warning(
-          "No exposure coefficient could be estimated for ", var, " in any ",
-          "imputed dataset: the ", exposure_term, " terms are aliased, i.e. ",
-          "collinear with other terms of regression_formula. All records of ",
-          "an exposure unit share one imputed exposure, so a unit-level term ",
-          "such as as.factor() of the unit identifier, or a covariate that is ",
-          "constant within units, absorbs the exposure. Remove that term; a ",
-          "random intercept for the units, such as (1 | <identifier>) with ",
-          "model_type = \"mixed\", keeps the exposure estimable."
-        )
-      } else {
-        warning(
-          "No exposure terms found in model for ", var, ". The exposure ",
-          "coefficients are looked up as ", exposure_term, "<category> for ",
-          "the categories in cat_label, so write the exposure as ",
-          exposure_term, " in regression_formula and check its factor levels."
-        )
-      }
-      next
-    }
-    # Pool results using Rubin's Rules for each exposure term
-    pooled_results <- pool_estimates_by_term(
-      combined_results,
-      exposure_terms,
-      model_fits$fitmodel[[1]],
-      model_type,
-      n_imputations = length(model_fits$fitmodel),
-      target = var
-    )
-    # Rename pooled results terms to match exposure categories
-    pooled_results$term <- factor(
-      pooled_results$term,
-      levels = exposure_terms,
-      labels = cat_label
-    )
-    # Save results, with the same term labels as the returned table
-    output_file <- file.path(output_dir, paste0(var, "_pooled_results.csv"))
-    data.table::fwrite(pooled_results, output_file)
-    # Store in results list
-    results[[var]] <- pooled_results
-  }
-  return(results)
+  })
+  names(formulas) <- targets
+  list(
+    formulas = formulas,
+    is_multinomial = is_multinomial,
+    family_obj = family_obj,
+    is_binomial = is_binomial,
+    exposure_terms = paste0("as.factor(", exposure_level_col, ")", cat_label),
+    cat_label = cat_label,
+    exposure_level_col = exposure_level_col,
+    model_type = model_type
+  )
 }
 
-#' Drop Imputed Datasets Without an Exposure Contrast
+#' Whether a Target Is Converted to a Factor
 #'
-#' Finds the imputed datasets (`.id`) in which the records the model uses
-#' (complete cases for the variables in `formula`) fall in fewer than two
-#' exposure categories, including a dataset in which the model uses no record.
-#' No exposure contrast can be estimated there, and the fit would stop with
-#' "contrasts can be applied only to factors with 2 or more levels". Those
-#' datasets are dropped with a warning, so the exposure terms are pooled over
-#' the rest; if every dataset is affected, the function stops.
+#' A character target of a binomial or quasibinomial model, and any non-factor
+#' target (character, integer or logical codes, which mblogit would reject
+#' although multinom accepts them) of a multinomial model.
 #'
-#' @param births Stacked imputed datasets with an `.id` column and the
-#'   exposure column.
-#' @param formula The model formula for one target.
-#' @param exposure_level_col Name of the imputed exposure column.
-#' @param target Name of the target, used in messages.
-#' @return `births` without the affected datasets.
+#' @param y The target column.
+#' @param spec The result of [regression_spec()].
+#' @return `TRUE` or `FALSE`.
 #'
 #' @keywords internal
-drop_single_category_datasets <- function(births, formula, exposure_level_col,
-                                          target) {
-  used <- model_rows_used(births, formula)
-  ids <- as.character(births$.id)
-  dataset_ids <- unique(ids)
-  n_categories <- vapply(
-    split(as.character(births[[exposure_level_col]])[used],
-          factor(ids[used], levels = dataset_ids)),
-    function(x) length(unique(x)),
-    integer(1)
-  )
-  single <- names(n_categories)[n_categories < 2]
-  if (length(single) == 0) {
-    return(births)
+outcome_needs_factor <- function(y, spec) {
+  (spec$is_binomial && is.character(y)) ||
+    (spec$is_multinomial && !is.factor(y))
+}
+
+#' Stop When a Binomial Target Has More Than Two Categories
+#'
+#' A binomial model contrasts the first category with all the others combined,
+#' so a third category among the records the model uses would silently join
+#' the events.
+#'
+#' @param data The data (one or several imputed datasets).
+#' @param var The target.
+#' @param formula The target's model formula.
+#' @param spec The result of [regression_spec()].
+#' @param seen_levels Outcome categories already seen in other imputed
+#'   datasets, counted with those of `data`.
+#' @return The outcome categories of the records the model uses (with
+#'   `seen_levels`), invisibly; called for its error.
+#'
+#' @keywords internal
+check_binomial_outcome <- function(data, var, formula, spec,
+                                   seen_levels = character(0)) {
+  if (!spec$is_binomial || !is.factor(data[[var]])) {
+    return(invisible(seen_levels))
   }
-  if (length(single) == length(dataset_ids)) {
+  used_levels <- levels(droplevels(data[[var]][model_rows_used(data, formula)]))
+  outcome_levels <- levels(data[[var]])
+  outcome_levels <- outcome_levels[
+    outcome_levels %in% union(seen_levels, used_levels)
+  ]
+  if (length(outcome_levels) > 2) {
     stop(
-      "Model fitting failed for ", target, ": in every imputed dataset, the ",
-      "records used by the model fall in fewer than two exposure categories, ",
-      "so no exposure effect can be estimated.",
+      "For target '", var, "', the records the model uses have ",
+      length(outcome_levels), " outcome categories (",
+      paste0("'", outcome_levels, "'", collapse = ", "),
+      "), but a binomial model ",
+      "needs two: it would contrast '", outcome_levels[1], "' with all ",
+      "the others combined. Recode the target to two categories, or use ",
+      "model_family = \"multinomial\".",
       call. = FALSE
     )
   }
-  n_left <- length(dataset_ids) - length(single)
-  warning(
-    "For target '", target, "', ", length(single), " of ",
-    length(dataset_ids), " imputed datasets were skipped because the ",
-    "records used by the model fall in fewer than two exposure categories, ",
-    "so no exposure contrast can be estimated there. ",
-    if (n_left == 1) {
-      paste0(
-        "The exposure terms come from the one remaining dataset, so their ",
-        "intervals leave out the uncertainty from exposure imputation. "
+  invisible(outcome_levels)
+}
+
+#' Fit One Target in One Imputed Dataset
+#'
+#' Checks that the records the model uses (complete cases for the variables of
+#' `formula`) contain an exposure contrast with the reference category, fits
+#' the model, and keeps only its exposure coefficients. The imputed dataset is
+#' skipped, without fitting, when those records fall in fewer than two
+#' exposure categories (status `"single"`), including when the model uses no
+#' record, or when none of them is in the reference category (status
+#' `"no_reference"`): the model would then contrast the other categories with
+#' a different baseline, so its coefficients would not estimate the same
+#' parameters as those of the other datasets.
+#'
+#' @param data One imputed dataset.
+#' @param var The target.
+#' @param formula The target's model formula.
+#' @param ref_level The reference exposure category.
+#' @param spec The result of [regression_spec()].
+#' @param need_df Logical; whether to extract the model's residual degrees of
+#'   freedom (only the first fitted dataset's are used).
+#' @return A list with `status` (`"fitted"`, `"single"` or `"no_reference"`)
+#'   and, when fitted, `coefs` (the exposure terms' `term`, `estimate`,
+#'   `std.error` and, for multinomial models, `y.level`) and `df`.
+#'
+#' @keywords internal
+fit_target_dataset <- function(data, var, formula, ref_level, spec,
+                               need_df = TRUE) {
+  used <- model_rows_used(data, formula)
+  exposure <- as.character(data[[spec$exposure_level_col]])[used]
+  if (length(unique(exposure)) < 2) {
+    return(list(status = "single"))
+  }
+  if (!any(exposure == ref_level, na.rm = TRUE)) {
+    return(list(status = "no_reference"))
+  }
+  model <- tryCatch(
+    fit_single_model(
+      formula = formula,
+      data = data,
+      model_type = spec$model_type,
+      family_obj = spec$family_obj,
+      is_multinomial = spec$is_multinomial
+    ),
+    error = function(e) {
+      stop("Model fitting failed for ", var, ": ", e$message)
+    }
+  )
+  # Keep the exposure coefficients and standard errors. Multinomial models
+  # additionally carry a "y.level" column (the outcome category).
+  model_summary <- tidy_fixed_effects(
+    model, spec$model_type, spec$is_multinomial
+  )
+  keep_cols <- intersect(
+    c("term", "estimate", "std.error", "y.level"),
+    names(model_summary)
+  )
+  list(
+    status = "fitted",
+    coefs = model_summary[model_summary$term %in% spec$exposure_terms,
+                          keep_cols],
+    df = if (need_df) extract_df_residual(model, spec$model_type) else NULL
+  )
+}
+
+#' Whether Any Imputed Dataset Has Been Fitted
+#'
+#' @param fits A list of [fit_target_dataset()] results (`NULL` for datasets
+#'   not yet processed).
+#' @return `TRUE` or `FALSE`.
+#'
+#' @keywords internal
+any_fitted <- function(fits) {
+  any(vapply(fits, function(f) identical(f$status, "fitted"), logical(1)))
+}
+
+#' Pool the Fits of One Target
+#'
+#' Warns about the imputed datasets that were skipped (see
+#' [fit_target_dataset()]), pools the exposure coefficients of the others with
+#' Rubin's rules ([pool_estimates_by_term()]), and writes them to
+#' `<target>_pooled_results.csv` in `output_dir`. Stops if every dataset was
+#' skipped.
+#'
+#' @param fits A list of [fit_target_dataset()] results, one per imputed
+#'   dataset.
+#' @param var The target.
+#' @param formula The target's model formula.
+#' @param ref_level The reference exposure category.
+#' @param spec The result of [regression_spec()].
+#' @param output_dir The output directory.
+#' @return The pooled results (with the category labels in `term`), or `NULL`
+#'   with a warning when no exposure coefficient was estimated.
+#'
+#' @keywords internal
+pool_target_fits <- function(fits, var, formula, ref_level, spec, output_dir) {
+  status <- vapply(fits, `[[`, character(1), "status")
+  n_total <- length(fits)
+  n_single <- sum(status == "single")
+  n_no_ref <- sum(status == "no_reference")
+  n_fitted <- n_total - n_single - n_no_ref
+  if (n_fitted == 0) {
+    stop(
+      "Model fitting failed for ", var, ": in every imputed dataset, the ",
+      if (n_no_ref == 0) {
+        paste0(
+          "records used by the model fall in fewer than two exposure ",
+          "categories, so no exposure effect can be estimated."
+        )
+      } else {
+        paste0(
+          "records used by the model fall in fewer than two exposure ",
+          "categories (", n_single, " datasets) or include none in the ",
+          "reference category '", ref_level, "' (", n_no_ref, " datasets), ",
+          "so no exposure effect can be estimated. Choose a more common ",
+          "reference category (drop_cat_label_ref) or merge rare categories."
+        )
+      },
+      call. = FALSE
+    )
+  }
+  pooled_over <- if (n_fitted == 1) {
+    paste0(
+      "The exposure terms come from the one remaining dataset, so their ",
+      "intervals leave out the uncertainty from exposure imputation. "
+    )
+  } else {
+    paste0("The exposure terms are pooled over the other ", n_fitted,
+           " datasets. ")
+  }
+  if (n_single > 0) {
+    warning(
+      "For target '", var, "', ", n_single, " of ", n_total,
+      " imputed datasets were skipped because the records used by the ",
+      "model fall in fewer than two exposure categories, so no exposure ",
+      "contrast can be estimated there. ", pooled_over,
+      "If this happens often, merge rare categories or check the exposure ",
+      "probabilities.",
+      call. = FALSE
+    )
+  }
+  if (n_no_ref > 0) {
+    warning(
+      "For target '", var, "', ", n_no_ref, " of ", n_total,
+      " imputed datasets were skipped because the reference exposure ",
+      "category '", ref_level, "' was drawn for no record the model uses ",
+      "there, so their exposure coefficients would be contrasts with a ",
+      "different category. ", pooled_over,
+      "If this happens often, choose a more common reference category ",
+      "(drop_cat_label_ref) or merge rare categories.",
+      call. = FALSE
+    )
+  }
+  fitted <- fits[status == "fitted"]
+  # Combine results across imputations
+  combined_results <- do.call(rbind, lapply(fitted, `[[`, "coefs"))
+  if (nrow(combined_results) == 0) {
+    exposure_term <- paste0("as.factor(", spec$exposure_level_col, ")")
+    fixed_labels <- attr(
+      stats::terms(reformulas::nobars(formula), allowDotAsName = TRUE),
+      "term.labels"
+    )
+    if (exposure_term %in% fixed_labels) {
+      # The term is in the model (perform_sensitivity_analysis() validates
+      # this), so every one of its coefficients was dropped as aliased
+      warning(
+        "No exposure coefficient could be estimated for ", var, " in any ",
+        "imputed dataset: the ", exposure_term, " terms are aliased, i.e. ",
+        "collinear with other terms of regression_formula. All records of ",
+        "an exposure unit share one imputed exposure, so a unit-level term ",
+        "such as as.factor() of the unit identifier, or a covariate that is ",
+        "constant within units, absorbs the exposure. Remove that term; a ",
+        "random intercept for the units, such as (1 | <identifier>) with ",
+        "model_type = \"mixed\", keeps the exposure estimable."
       )
     } else {
-      paste0("The exposure terms are pooled over the other ", n_left,
-             " datasets. ")
-    },
-    "If this happens often, merge rare categories or check the exposure ",
-    "probabilities.",
-    call. = FALSE
+      warning(
+        "No exposure terms found in model for ", var, ". The exposure ",
+        "coefficients are looked up as ", exposure_term, "<category> for ",
+        "the categories in cat_label, so write the exposure as ",
+        exposure_term, " in regression_formula and check its factor levels."
+      )
+    }
+    return(NULL)
+  }
+  # Pool results using Rubin's Rules for each exposure term
+  pooled_results <- pool_estimates_by_term(
+    combined_results,
+    spec$exposure_terms,
+    n_imputations = n_fitted,
+    target = var,
+    df = fitted[[1]]$df
   )
-  # `keep` is a single symbol, so data.table evaluates it in this scope rather
-  # than as a column of `births` (a column named `single` or `ids` would
-  # otherwise be used instead of the local variables)
-  keep <- !ids %in% single
-  births[keep, ]
+  # Rename pooled results terms to match exposure categories
+  pooled_results$term <- factor(
+    pooled_results$term,
+    levels = spec$exposure_terms,
+    labels = spec$cat_label
+  )
+  # Save results, with the same term labels as the returned table
+  output_file <- file.path(output_dir, paste0(var, "_pooled_results.csv"))
+  data.table::fwrite(pooled_results, output_file)
+  pooled_results
 }
 
 #' Records a Model Uses
@@ -339,47 +477,6 @@ model_rows_used <- function(data, formula) {
   model_vars <- intersect(all.vars(formula), names(data))
   Reduce(`&`, lapply(model_vars, function(v) !is.na(data[[v]])),
          rep(TRUE, nrow(data)))
-}
-
-#' Warn When the Reference Exposure Category Is Absent
-#'
-#' Exposure coefficients are contrasts with the reference category. In an
-#' imputed dataset in which no record the model uses has that category, the
-#' model uses a different baseline, so its coefficients are not comparable
-#' with those of the other datasets. Run after
-#' [drop_single_category_datasets()], so skipped datasets are not counted.
-#'
-#' @param fit_data Stacked imputed datasets (with `.id`) that will be fitted.
-#' @param formula The model formula for one target.
-#' @param exposure_level_col Name of the imputed exposure column.
-#' @param ref_level The reference exposure category.
-#' @param target Name of the target, used in messages.
-#' @return `NULL`, invisibly; called for its warning.
-#'
-#' @keywords internal
-warn_absent_reference <- function(fit_data, formula, exposure_level_col,
-                                  ref_level, target) {
-  used <- model_rows_used(fit_data, formula)
-  ids <- as.character(fit_data$.id)
-  has_ref <- vapply(
-    split(as.character(fit_data[[exposure_level_col]])[used] == ref_level,
-          factor(ids[used], levels = unique(ids))),
-    function(x) any(x, na.rm = TRUE),
-    logical(1)
-  )
-  if (!all(has_ref)) {
-    warning(
-      "For target '", target, "', the reference exposure category '",
-      ref_level, "' was drawn for no record the model uses in ", sum(!has_ref),
-      " of ",
-      length(has_ref), " imputed datasets. Their exposure coefficients are ",
-      "contrasts with a different category, so the pooled estimates mix ",
-      "contrasts. Choose a more common reference category ",
-      "(drop_cat_label_ref) or merge rare categories.",
-      call. = FALSE
-    )
-  }
-  invisible(NULL)
 }
 
 #' Resolve a model family specification to a family object
@@ -680,7 +777,8 @@ extract_df_residual <- function(model, model_type) {
 #'
 #' @param combined_results Data frame with term, estimate, and std.error columns
 #' @param exposure_terms Character vector of exposure terms to pool
-#' @param reference_model A fitted model to extract degrees of freedom
+#' @param reference_model A fitted model to extract degrees of freedom from,
+#'   used when `df` is `NULL`.
 #' @param model_type One of `"fixed"`, `"random"`, or `"mixed"`. Used to select
 #'   how residual degrees of freedom are extracted. Defaults to `"mixed"`.
 #' @param n_imputations Number of imputed datasets to which a model was fitted,
@@ -689,26 +787,40 @@ extract_df_residual <- function(model, model_type) {
 #'   fewer datasets, because such terms are pooled over fewer imputations, or
 #'   omitted when no dataset estimates them.
 #' @param target Optional name of the outcome, used in that warning.
+#' @param df Optional complete-data (residual) degrees of freedom. When `NULL`
+#'   (the default), they are extracted from `reference_model`.
 #' @return Data frame with pooled estimates and confidence intervals, or `NULL`
-#'   when no exposure term is estimable in any dataset. When
-#'   `combined_results` contains a `y.level` column (multinomial models),
-#'   estimates are pooled per outcome level and the column is retained.
+#'   when no exposure term is estimable in any dataset. Its columns are
+#'   `term`, `q.mi` (pooled estimate), `se.mi` (pooled standard error),
+#'   `statistic`, `conf.low`, `conf.high`, `p.value`, `df` (the degrees of
+#'   freedom of the t reference distribution), `m` (the number of imputed
+#'   datasets pooled for the term), `ubar` (within-imputation variance),
+#'   `b` (between-imputation variance), `riv` (relative increase in variance
+#'   due to the imputation) and `fmi` (fraction of missing information); see
+#'   [pool_single_estimate()]. When `combined_results` contains a `y.level`
+#'   column (multinomial models), estimates are pooled per outcome level and
+#'   the column is retained, first.
 #'
 #' @keywords internal
 pool_estimates_by_term <- function(
   combined_results,
   exposure_terms,
-  reference_model,
+  reference_model = NULL,
   model_type = "mixed",
   n_imputations = NULL,
-  target = NULL
+  target = NULL,
+  df = NULL
 ) {
   # A data.table would evaluate the row filters below with its columns in
   # scope, so its `term` column would replace the loop variable `term` and
   # every row would be pooled into every term
   combined_results <- as.data.frame(combined_results)
   # Get degrees of freedom from reference model
-  deg_freedom <- extract_df_residual(reference_model, model_type)
+  deg_freedom <- if (is.null(df)) {
+    extract_df_residual(reference_model, model_type)
+  } else {
+    df
+  }
   # Multinomial models carry an outcome-level dimension; pool within each level.
   has_levels <- "y.level" %in% names(combined_results)
   outcome_levels <- if (has_levels) {
@@ -720,6 +832,8 @@ pool_estimates_by_term <- function(
   # Terms estimable in fewer than all imputed datasets (e.g. a category drawn
   # for no record in some datasets)
   shortfalls <- character(0)
+  # Whether a shortfall term is estimable in only one dataset
+  single_dataset <- FALSE
   for (lev in outcome_levels) {
     for (term in exposure_terms) {
       term_data <- if (has_levels) {
@@ -734,6 +848,7 @@ pool_estimates_by_term <- function(
           if (has_levels) paste0(lev, ": ") else "",
           term, " (", nrow(term_data), " of ", n_imputations, ")"
         ))
+        single_dataset <- single_dataset || nrow(term_data) == 1
       }
       if (nrow(term_data) == 0) {
         next
@@ -760,6 +875,16 @@ pool_estimates_by_term <- function(
       "are pooled over fewer imputations: ",
       paste(shortfalls, collapse = "; "),
       ". Terms estimable in no dataset are omitted from the results. ",
+      "The 'm' column gives the number of datasets pooled for each term. ",
+      if (single_dataset) {
+        paste0(
+          "A term estimable in only one dataset has no between-imputation ",
+          "variance, so its standard error and p-value treat the imputed ",
+          "exposure as known: increase ndraws. "
+        )
+      } else {
+        ""
+      },
       "Check category counts across imputations or merge rare categories.",
       call. = FALSE
     )
@@ -772,7 +897,8 @@ pool_estimates_by_term <- function(
   # Reorder columns for clarity
   base_cols <- c(
     "term", "q.mi", "se.mi", "statistic",
-    "conf.low", "conf.high", "p.value"
+    "conf.low", "conf.high", "p.value",
+    "df", "m", "ubar", "b", "riv", "fmi"
   )
   ordered_cols <- if (has_levels) c("y.level", base_cols) else base_cols
   pooled_results <- pooled_results[, ordered_cols]
@@ -781,13 +907,28 @@ pool_estimates_by_term <- function(
 
 #' Apply Rubin's Rules to pool a single parameter estimate
 #'
+#' With `m` estimates \eqn{\hat Q_l} and squared standard errors
+#' \eqn{\hat U_l}, the pooled estimate is \eqn{\bar Q}, the mean of the
+#' estimates, and its variance is \eqn{T = \bar U + (1 + 1/m) B}, where
+#' \eqn{\bar U} is the mean within-imputation variance and \eqn{B} the
+#' between-imputation variance of the estimates. Inference uses a t
+#' distribution with Rubin's (1987) degrees of freedom
+#' \eqn{(m - 1)(1 + 1/r)^2}, where \eqn{r = (1 + 1/m) B / \bar U} is the
+#' relative increase in variance, capped at the complete-data value `df`. The
+#' fraction of missing information is
+#' \eqn{\gamma = (r + 2 / (\nu + 3)) / (r + 1)}, with \eqn{\nu} those degrees of
+#' freedom, as in [mice::pool()].
+#'
 #' @param estimates Numeric vector of parameter estimates across imputations
 #' @param std_errors Numeric vector of standard errors across imputations
 #' @param df Complete-data (residual) degrees of freedom; `Inf` for
-#'   large-sample models such as multinomial fits. With between-imputation
-#'   variance, inference uses Rubin's (1987) degrees of freedom
-#'   \eqn{(m - 1)(1 + 1/r)^2}, capped at `df`.
-#' @return Data frame with pooled estimate and inference
+#'   large-sample models such as multinomial fits.
+#' @return Data frame with the pooled estimate (`q.mi`), standard error
+#'   (`se.mi`), `statistic`, 95% confidence limits, `p.value`, degrees of
+#'   freedom (`df`), number of estimates pooled (`m`), within- and
+#'   between-imputation variances (`ubar`, `b`), relative increase in variance
+#'   (`riv`) and fraction of missing information (`fmi`). With a single
+#'   estimate, `b`, `riv` and `fmi` are `NA`.
 #'
 #' @keywords internal
 pool_single_estimate <- function(estimates, std_errors, df) {
@@ -802,7 +943,13 @@ pool_single_estimate <- function(estimates, std_errors, df) {
       conf.high = estimates[1] + std_errors[1] * qt(0.975, df),
       p.value = 2 * pt(
         abs(estimates[1] / std_errors[1]), df, lower.tail = FALSE
-      )
+      ),
+      df = df,
+      m = 1L,
+      ubar = std_errors[1]^2,
+      b = NA_real_,
+      riv = NA_real_,
+      fmi = NA_real_
     ))
   }
   # Multiple imputation case - apply Rubin's Rules
@@ -817,16 +964,19 @@ pool_single_estimate <- function(estimates, std_errors, df) {
   se_pooled <- sqrt(t_var)
   # Test statistic
   t_stat <- q_bar / se_pooled
+  # Relative increase in variance due to the imputation
+  r <- (1 + 1 / m) * b / u_bar
   # Rubin's (1987) degrees of freedom, capped at the complete-data value. This
   # also applies when df is infinite (multinomial models), where it is the
   # only small-m correction.
   if (b > 0) {
-    r <- (1 + 1 / m) * b / u_bar
     df_adjusted <- (m - 1) * (1 + 1 / r)^2
     df_final <- min(df, df_adjusted)
   } else {
     df_final <- df
   }
+  # Fraction of missing information, as mice::pool() reports it
+  fmi <- (r + 2 / (df_final + 3)) / (r + 1)
   # Confidence intervals and p-value
   t_critical <- qt(0.975, df_final)
   conf_low <- q_bar - t_critical * se_pooled
@@ -838,6 +988,89 @@ pool_single_estimate <- function(estimates, std_errors, df) {
     statistic = t_stat,
     conf.low = conf_low,
     conf.high = conf_high,
-    p.value = p_value
+    p.value = p_value,
+    df = df_final,
+    m = m,
+    ubar = u_bar,
+    b = b,
+    riv = r,
+    fmi = fmi
   ))
+}
+
+#' Suggest the Number of Imputed Datasets
+#'
+#' Applies von Hippel's (2020) two-stage quadratic rule to the pooled exposure
+#' effects. With a fraction of missing information \eqn{\gamma}, about
+#' \eqn{1 + \frac{1}{2}(\gamma / cv)^2} pooled imputations give the pooled
+#' standard errors a coefficient of variation of `cv` across repetitions of
+#' the analysis with different seeds. Because `fmi` is itself estimated from
+#' the `m` imputations of the first stage, the rule uses the upper limit of
+#' its confidence interval, \eqn{F = \mathrm{logit}^{-1}(\mathrm{logit}
+#' (\hat\gamma) + z_{1 - \alpha/2}\sqrt{2/m})}. A term pooled over fewer
+#' than `ndraws` datasets (skipped datasets, or a category drawn for no record
+#' in some) needs proportionally more imputed datasets, so each term's
+#' suggestion is \eqn{\lceil(1 + \frac{1}{2}(F / cv)^2)\,
+#' \mathit{ndraws} / m\rceil}, and the largest over the targets and exposure
+#' terms is returned.
+#'
+#' @param results A named list of pooled results, one data frame (or `NULL`)
+#'   per target, as [perform_sensitivity_analysis()] returns them.
+#' @param ndraws The number of imputed datasets of the analysis.
+#' @param cv Target coefficient of variation of the pooled standard errors.
+#' @param alpha One minus the confidence level of the interval for `fmi`.
+#' @return The suggested number of imputed datasets, invisibly, or `NA` when
+#'   no term was pooled over two or more datasets. A message reports it when
+#'   it exceeds `ndraws`, that is, when some term was pooled over fewer
+#'   datasets than the rule requires.
+#'
+#' @keywords internal
+suggest_ndraws <- function(results, ndraws, cv = 0.05, alpha = 0.05) {
+  rows <- do.call(rbind, lapply(names(results), function(target) {
+    r <- results[[target]]
+    if (is.null(r) || nrow(r) == 0) {
+      return(NULL)
+    }
+    term <- if ("y.level" %in% names(r)) {
+      paste0(r$y.level, ": ", r$term)
+    } else {
+      r$term
+    }
+    data.frame(
+      target = target, term = term, fmi = r$fmi, m = r$m,
+      stringsAsFactors = FALSE
+    )
+  }))
+  if (!is.null(rows)) {
+    rows <- rows[rows$m >= 2 & is.finite(rows$fmi), , drop = FALSE]
+  }
+  if (is.null(rows) || nrow(rows) == 0) {
+    return(invisible(NA_integer_))
+  }
+  z <- stats::qnorm(1 - alpha / 2)
+  rows$fmi_upper <- stats::plogis(stats::qlogis(rows$fmi) + z * sqrt(2 / rows$m))
+  # Datasets to pool, and the imputed datasets that give that many pooled
+  # datasets at the share pooled for the term
+  rows$needed <- ceiling(1 + 0.5 * (rows$fmi_upper / cv)^2)
+  rows$suggested <- ceiling(rows$needed * ndraws / rows$m)
+  top <- rows[which.max(rows$suggested), ]
+  if (top$suggested > ndraws) {
+    message(
+      "The pooled standard errors may change noticeably with the seed. For ",
+      "standard errors with a coefficient of variation of about ", 100 * cv,
+      "% across seeds, von Hippel's (2020) two-stage quadratic rule, ",
+      "1 + (1/2)(F/", cv, ")^2 with F the upper ", 100 * (1 - alpha),
+      "% confidence limit of the fraction of missing information (fmi), ",
+      "calls for ", top$needed, " pooled datasets for target '", top$target,
+      "', term '", top$term, "' (fmi ", signif(top$fmi, 2), ", F ",
+      signif(top$fmi_upper, 2), "), which was pooled over ", top$m, " of the ",
+      ndraws, " imputed datasets. Run the analysis again with ndraws = ",
+      top$suggested,
+      if (top$m < ndraws) {
+        paste0(", which allows for the same share of datasets left out")
+      },
+      "."
+    )
+  }
+  invisible(as.integer(top$suggested))
 }

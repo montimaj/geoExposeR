@@ -39,6 +39,8 @@
 #'   If TRUE (default), each identifier is formatted on its own: whole numbers
 #'   from 1 to 99999 are zero-padded to five digits, other numbers are written
 #'   in full, text identifiers are kept unchanged, and NA stays NA.
+#' @param min_concentration Floor of the lognormal median of a raw
+#'   concentration (see [calculate_conc_lognormal_params()]). Default 0.1.
 #' @return List containing processed exposure data
 #'
 #' @keywords internal
@@ -54,7 +56,8 @@ load_and_process_exposure_data <- function(
   pwell_col,
   id_col,
   conc_cutoffs,
-  format_ids = TRUE
+  format_ids = TRUE,
+  min_concentration = 0.1
 ) {
   # Load probability data (returns a list)
   prob_input <- load_prob_data(model_prob_csv, prob_cols, pop_well_col)
@@ -72,7 +75,8 @@ load_and_process_exposure_data <- function(
     conc_mean_col = conc_mean_col,
     conc_sd_col = conc_sd_col,
     conc_raw_col = conc_raw_col,
-    default_sdlog = default_sdlog
+    default_sdlog = default_sdlog,
+    min_concentration = min_concentration
   )
 
   # Validate data alignment - the two tables are combined by row position, so
@@ -270,8 +274,14 @@ load_and_process_birth_data <- function(
 #' `conc_raw_col`, with a message (or a warning, if that column is entirely
 #' missing, since then no unit has a measured concentration).
 #'
-#' The meanlog is `log(concentration + 0.1)`, so a measured concentration of
-#' 0 gives `log(0.1)`. Missing and negative concentrations give an `NA`
+#' The meanlog is `log(max(concentration + 0.1, min_concentration))`: the
+#' measured value plus 0.1 is the median of the lognormal distribution, and
+#' `min_concentration` is a floor for that median. With the default floor,
+#' 0.1, a measured concentration of 0 (for example a non-detect recorded as 0)
+#' gives `log(0.1)` and other values are unchanged, as with any smaller floor;
+#' a larger floor, such as half the detection or reporting limit, raises every
+#' median below it (that is, every concentration below the floor minus 0.1),
+#' zeros included, to the floor. Missing and negative concentrations give an `NA`
 #' meanlog, and [create_weighted_prob_matrix()] then gives those rows the
 #' modeled probabilities alone. Negative values also raise a warning.
 #'
@@ -280,6 +290,8 @@ load_and_process_birth_data <- function(
 #' @param conc_sd_col Column name for concentration lognormal sdlog
 #' @param conc_raw_col Column name for raw concentration values (optional)
 #' @param default_sdlog Default sdlog value (default: 1.0)
+#' @param min_concentration Floor of the lognormal median of a raw
+#'   concentration (default: 0.1, which changes no value).
 #' @return Modified concentration data frame with lognormal parameters
 #'
 #' @keywords internal
@@ -288,7 +300,8 @@ calculate_conc_lognormal_params <- function(
   conc_mean_col,
   conc_sd_col,
   conc_raw_col = NULL,
-  default_sdlog = 1.0
+  default_sdlog = 1.0,
+  min_concentration = 0.1
 ) {
   # Check if lognormal columns already exist
   has_meanlog <- conc_mean_col %in% names(datmatx_conc)
@@ -336,15 +349,18 @@ calculate_conc_lognormal_params <- function(
       )
     }
 
-    # Calculate meanlog from concentration: log(conc + 0.1). The 0.1 offset
-    # keeps a measured 0 finite, so zero is a valid concentration. Missing and
+    # Calculate meanlog from concentration: log(conc + 0.1), with the median
+    # conc + 0.1 floored at min_concentration. The 0.1 offset keeps a
+    # measured 0 finite, so zero is a valid concentration. Missing and
     # negative values get no meanlog, and create_weighted_prob_matrix() then
     # gives those rows the modeled probabilities alone.
     conc_values <- datmatx_conc[[conc_raw_col]]
     negative <- !is.na(conc_values) & conc_values < 0
     usable <- !is.na(conc_values) & !negative
     conc_meanlog <- rep(NA_real_, length(conc_values))
-    conc_meanlog[usable] <- log(conc_values[usable] + 0.1)
+    conc_meanlog[usable] <- log(
+      pmax(conc_values[usable] + 0.1, min_concentration)
+    )
 
     if (any(negative)) {
       warning(
@@ -364,7 +380,15 @@ calculate_conc_lognormal_params <- function(
 
     message(
       "Calculated lognormal meanlog from '", conc_raw_col,
-      "' column using: log(concentration + 0.1)"
+      "' column using: log(concentration + 0.1)",
+      if (min_concentration > 0.1) {
+        paste0(
+          ", with the median floored at min_concentration = ",
+          min_concentration, " (", sum(usable & conc_values + 0.1 <
+                                         min_concentration),
+          " value(s) raised to it)"
+        )
+      }
     )
   }
 

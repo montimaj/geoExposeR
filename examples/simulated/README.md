@@ -15,7 +15,7 @@ per address in the nitrate example, so a mother who moved during pregnancy
 has two rows with the same ID); modeled category probabilities; a measured
 value that is sometimes missing (and, for water, sometimes exactly 0); an
 area-level weight copied to every participant in the area; participants
-nested in about 1,000 synthetic units for random intercepts; continuous,
+nested in 1,100 to 1,200 synthetic units for random intercepts; continuous,
 binary and multi-level outcomes; and covariates with missing values. Because
 the truth is known, each example script prints geoExposeR's pooled estimates
 next to the true effects and explains the difference.
@@ -211,11 +211,12 @@ examples/run_simulated_<p>.R   example script; writes only to examples/output_si
 - **sdlog.** `default_sdlog = 1.0` is wide for compliance means; each dataset
   README states the sdlog its measured data imply, and each script compares
   the two.
-- **MICE.** geoExposeR passes the same seed to the mice() call of every
-  exposure draw, so when the data given to mice are identical in every draw,
-  every draw gets the same imputed covariates. List `ExposureLevel` (which
-  differs between draws) and the outcome in `mice_covs`. Only the first
-  completed dataset of each mice() call is used, so `mice_m = 1` is enough.
+- **MICE.** geoExposeR seeds the mice() call of exposure draw j with
+  `seed + j - 1`, so each draw gets its own covariate imputations. By default
+  (`mice_covs = NULL`), the predictors are the variables of the analysis
+  model, including the outcome and `ExposureLevel`; the scripts list theirs
+  explicitly. Only the first completed dataset of each mice() call is used, so
+  `mice_m = 1` is enough.
 - **mclogit 0.9.x** warns "Inner iterations did not coverge" on PQL steps even
   when the fit converges (20-30 times per mixed multinomial call at
   ndraws = 5). `run_call()` muffles and counts only this message.

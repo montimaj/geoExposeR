@@ -1,7 +1,7 @@
 # ============================================================================
-# Generate the geoExposeR Workflow Figure (v1.1.0) for the SoftwareX Paper
+# Generate the geoExposeR Workflow Figure (v1.2.0) for the SoftwareX Paper
 # ============================================================================
-# This script draws the geoExposeR v1.1.0 analysis pipeline and the R
+# This script draws the geoExposeR v1.2.0 analysis pipeline and the R
 # packages used at each stage. Every geoExposeR function named in the figure
 # is defined in R/ (checked below), and every package listed is called in
 # that stage.
@@ -151,7 +151,7 @@ node_attrs <- function(p, dashed = FALSE) {
   )
 }
 
-# ---- Stage contents (v1.1.0) ------------------------------------------------
+# ---- Stage contents (v1.2.0) ------------------------------------------------
 # Exported helpers in R/data-ingestion.R (terra, sf, exactextractr, Hmisc)
 ingest_label <- stage_label(
   "Data ingestion (optional)",
@@ -198,13 +198,17 @@ integrate_label <- stage_label(
   pal$integrate[["border"]]
 )
 
-# R/imputation.R (mice::mice / mice::complete for optional covariates)
+# R/imputation.R (mice::mice / mice::complete for optional covariates). All
+# draws are made first; each imputed dataset is then built, has its
+# covariates imputed and is fitted (next stage) one at a time.
 impute_label <- stage_label(
   "Multiple imputation",
   "mice",
   c(
-    fun_row("impute_exposure()", "ndraws exposure draws per unit"),
-    fun_row("impute_additional_variables()", "optional MICE (impute_vars)")
+    fun_row("draw_exposure_categories()", "ndraws draws per unit"),
+    fun_row("build_imputed_dataset()", "one imputed dataset at a time"),
+    fun_row("impute_additional_variables()",
+            "optional MICE, seed + &#8467; &#8722; 1")
   ),
   pal$impute[["border"]]
 )
@@ -246,16 +250,16 @@ engine_grid <- paste0(
 make_model_label <- function(with_grid) {
   stage_label(
     "Regression and pooling",
-    "stats, dplyr, lme4, nnet, mclogit, reformulas, broom.mixed",
+    "stats, lme4, nnet, mclogit, reformulas, broom.mixed",
     c(
       if (with_grid) wide_row(engine_grid),
-      fun_row("regression_analysis()", "per target and imputed dataset"),
+      fun_row("fit_target_dataset()", "per target and imputed dataset"),
       fun_row("fit_single_model()",
               if (with_grid) "fit with the engine above"
               else "fit with the engine in Table 1"),
       fun_row("fit_multinomial_mixed()", "mixed multinomial (mblogit)"),
-      fun_row("pool_estimates_by_term()", "per exposure term (and y.level)"),
-      fun_row("pool_single_estimate()", "Rubin&#8217;s rules")
+      fun_row("pool_target_fits()", "Rubin&#8217;s rules per exposure term"),
+      fun_row("suggest_ndraws()", "von Hippel&#8217;s two-stage rule")
     ),
     pal$model[["border"]]
   )
@@ -270,6 +274,8 @@ output_label <- stage_label(
                                "p-value for each")), pad)),
     wide_row(paste0(txt(paste0("exposure category vs. reference ",
                                "(by y.level if multinomial)")), pad)),
+    wide_row(paste0(txt(paste0("with df, m, ubar, b, riv and fmi; ",
+                               "ndraws suggestion if needed")), pad)),
     wide_row(txt(paste0("data frame + ",
                         code("&lt;target&gt;_pooled_results.csv", fs_small)),
                  fs_small))

@@ -4,9 +4,9 @@
 >
 > `Demographics_dom.txt` is produced by `generate_demographics.R` (run `Rscript examples/input_data/generate_demographics.R` from the package root).
 >
-> These files are part of the source repository only: `examples/` is excluded from the package build, so an installed copy of geoExposeR does not contain them.
+> These files are part of the source repository: `examples/` is excluded from the package build. Copies of the three arsenic files (`prob_dom.csv`, `conc_dom.csv` and `Demographics_dom.txt`) are installed with the package, in `system.file("extdata", package = "geoExposeR")`; the other files are not.
 
-For larger simulated cohorts at the participant level, with known true effects, see [`examples/simulated/`](../simulated/README.md): arsenic and blood pressure, nitrate and birth outcomes, uranium and kidney function, and PM2.5 and lung function. Each has about 1,000 synthetic units, a seeded generator and a run script (`examples/run_simulated_<pollutant>.R`), and covers complete-case and default handling of missing measurements, continuous, binary and multi-category outcomes, and covariate imputation.
+For larger simulated cohorts at the participant level, with known true effects, see [`examples/simulated/`](../simulated/README.md): arsenic and blood pressure, nitrate and birth outcomes, uranium and kidney function, and PM2.5 and lung function. Each has 1,100 to 1,200 synthetic units, a seeded generator and a run script (`examples/run_simulated_<pollutant>.R`), and covers complete-case and default handling of missing measurements, continuous, binary and multi-category outcomes, and covariate imputation.
 
 ## How the Example Scripts Use These Files
 

@@ -13,7 +13,8 @@ impute_additional_variables(
   mice_maxit,
   mice_method,
   seed,
-  check_birth_cols = TRUE
+  check_birth_cols = TRUE,
+  draw_ids = seq_along(imputed_datasets)
 )
 }
 \arguments{
@@ -35,11 +36,14 @@ Details)}
 
 \item{mice_method}{MICE imputation method}
 
-\item{seed}{Random seed passed to every \code{\link[mice:mice]{mice::mice()}} call, or \code{NULL} for
-no seed}
+\item{seed}{Base random seed: the mice call of draw \code{j} uses
+\code{draw_seed(seed, j)}. \code{NULL} for no seed.}
 
 \item{check_birth_cols}{Logical indicating whether to check if
 impute_vars exist in the birth data}
+
+\item{draw_ids}{The draw numbers of \code{imputed_datasets}, used for the seeds
+and in messages. Defaults to \code{seq_along(imputed_datasets)}.}
 }
 \value{
 List of datasets with additional variables imputed
@@ -56,17 +60,21 @@ factors first, so that mice imputes them and uses them as predictors; an
 imputed text variable is written back as text. A variable with no missing
 values in a draw is left as it is.
 
-Two limitations follow from how mice is called:
-\itemize{
-\item Only the first completed dataset of each mice run is used, so the
-covariates are imputed once per exposure draw. \code{mice_m} above 1 adds
-run time but no extra imputations.
-\item mice reseeds the random number generator with \code{seed} on every
-call. When the data passed to mice are the same in every draw (for
-example, when the exposure is not among \code{mice_covs}), every draw gets
-the same imputed values, so the uncertainty of the covariate imputation
-is not propagated.
-}
+Each exposure draw gets its own covariate imputation: the mice call of draw
+\code{j} is seeded with \code{\link[=draw_seed]{draw_seed()}}\verb{(seed, j)}, that is \code{seed + j - 1}, so the
+imputed covariate values differ between draws and Rubin's rules, applied
+over the draws, propagate the uncertainty of the covariate imputation along
+with that of the exposure. Only the first completed dataset of each mice
+run is used, so \code{mice_m} above 1 adds run time but no imputations.
+
+\code{mice_method} is the method for the variable being imputed. Other
+incomplete columns among its predictors (for example, an outcome with
+missing values) are imputed alongside it with mice's default method for
+their type, but only the variable itself is written back. The
+deterministic methods \code{"mean"} and \code{"norm.predict"} give the same values
+whatever the seed, so with them the draws differ only through their
+predictors, and the uncertainty of the covariate imputation is not
+propagated.
 
 A warning is raised, once per variable and draw, when no \code{mice_covs}
 column is available, when mice fails, and when missing values remain after

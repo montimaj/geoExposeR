@@ -86,31 +86,41 @@ write_pipeline_inputs <- function(dir, prob_df = NULL, conc_df = NULL,
   files
 }
 
-# Run perform_sensitivity_analysis() up to the regression and return the
-# stacked imputed datasets it would fit (regression_analysis() is mocked)
+# Run perform_sensitivity_analysis() and return the imputed datasets it
+# fitted, stacked with an `.id` column (fit_target_dataset() is wrapped to
+# record each dataset). The records of a unit share its exposure, so the
+# fixed-effects warning about it is muffled.
 run_pipeline_to_regression <- function(files, output_dir, seed = 12345,
                                        ...) {
-  captured <- NULL
+  captured <- list()
+  fit_dataset <- geoExposeR:::fit_target_dataset
   testthat::local_mocked_bindings(
-    regression_analysis = function(births, ...) {
-      captured <<- as.data.frame(births)
-      list()
+    fit_target_dataset = function(data, ...) {
+      captured[[length(captured) + 1]] <<- as.data.frame(data)
+      fit_dataset(data, ...)
     },
     .package = "geoExposeR"
   )
-  suppressMessages(perform_sensitivity_analysis(
-    ndraws = 3,
-    model_prob_csv = files$prob,
-    conc_data_csv = files$conc,
-    birth_data_txt = files$births,
-    regression_formula = "~ as.factor(ExposureLevel) + smoke + MAGE_R",
-    output_dir = output_dir,
-    model_type = "fixed",
-    targets = "BWT",
-    seed = seed,
-    ...
-  ))
-  captured
+  withCallingHandlers(
+    suppressMessages(perform_sensitivity_analysis(
+      ndraws = 3,
+      model_prob_csv = files$prob,
+      conc_data_csv = files$conc,
+      birth_data_txt = files$births,
+      regression_formula = "~ as.factor(ExposureLevel) + smoke + MAGE_R",
+      output_dir = output_dir,
+      model_type = "fixed",
+      targets = "BWT",
+      seed = seed,
+      ...
+    )),
+    warning = function(w) {
+      if (grepl("^model_type = \"fixed\"", conditionMessage(w))) {
+        invokeRestart("muffleWarning")
+      }
+    }
+  )
+  data.table::rbindlist(captured, idcol = ".id")
 }
 
 # ===== impute_exposure(): probability vector of each unit =====
@@ -542,9 +552,9 @@ test_that("impute_additional_variables accepts seed = NULL", {
   expect_false(anyNA(r[[1]]$MAGE_R))
 })
 
-test_that("impute_additional_variables keeps the documented mice limits", {
-  # Documented limitations: mice_m > 1 adds no imputations, and mice reseeds
-  # on every call, so identical draws get identical covariates
+test_that("impute_additional_variables seeds each draw's mice call", {
+  # Draw j is imputed with seed + j - 1, from the first of the mice_m
+  # completed datasets, so identical draws get different covariates
   set.seed(3)
   n <- 100
   d <- data.frame(FIPS = "A", pm = stats::rnorm(n),
@@ -552,12 +562,31 @@ test_that("impute_additional_variables keeps the documented mice limits", {
   r <- geoExposeR:::impute_additional_variables(
     list(d, d), "MAGE_R", d, "pm", 3, 3, "pmm", 12345
   )
-  mids <- suppressWarnings(mice::mice(
-    d[c("MAGE_R", "pm")], m = 3, maxit = 3, method = "pmm", seed = 12345,
-    printFlag = FALSE
-  ))
-  expect_identical(r[[1]]$MAGE_R, mice::complete(mids, 1)$MAGE_R)
-  expect_identical(r[[2]]$MAGE_R, r[[1]]$MAGE_R)
+  first_completion <- function(seed) {
+    mids <- suppressWarnings(mice::mice(
+      d[c("MAGE_R", "pm")], m = 3, maxit = 3, method = "pmm", seed = seed,
+      printFlag = FALSE
+    ))
+    mice::complete(mids, 1)$MAGE_R
+  }
+  expect_identical(r[[1]]$MAGE_R, first_completion(12345))
+  expect_identical(r[[2]]$MAGE_R, first_completion(12346))
+  expect_false(identical(r[[2]]$MAGE_R, r[[1]]$MAGE_R))
+  # draw_ids sets the draw numbers, and so the seeds
+  r5 <- geoExposeR:::impute_additional_variables(
+    list(d), "MAGE_R", d, "pm", 3, 3, "pmm", 12345, draw_ids = 5
+  )
+  expect_identical(r5[[1]]$MAGE_R, first_completion(12349))
+})
+
+test_that("draw_seed gives each draw its own seed within the integer range", {
+  expect_identical(geoExposeR:::draw_seed(12345, 1), 12345L)
+  expect_identical(geoExposeR:::draw_seed(12345, 3), 12347L)
+  expect_identical(geoExposeR:::draw_seed(-5, 2), -4L)
+  expect_identical(geoExposeR:::draw_seed(.Machine$integer.max, 1),
+                   .Machine$integer.max)
+  expect_identical(geoExposeR:::draw_seed(.Machine$integer.max, 2), 1L)
+  expect_identical(geoExposeR:::draw_seed(NULL, 4), NA)
 })
 
 test_that("impute_additional_variables returns an empty list unchanged", {
@@ -601,4 +630,201 @@ test_that("the seed argument, not the caller's RNG state, fixes imputations", {
   first <- run(1, 42)
   expect_identical(run(999, 42), first)
   expect_false(identical(run(1, 43), first))
+})
+
+test_that("draw_exposure_categories flags the records of every dataset", {
+  births <- data.frame(FIPS = c("A", "B", "Z", "A"), y = 1:4)
+  probs <- rbind(c(0.2, 0.3, 0.5), c(NA, NA, NA))
+  run <- function(fallback) {
+    suppressMessages(suppressWarnings(geoExposeR:::draw_exposure_categories(
+      datmatx_prob = data.frame(GEOID10 = c("A", "B")),
+      rasterprob_combined = probs, cellpop = c(1, 1), births = births,
+      ndraws = 4, cat_label = cats3, id_col = "GEOID10",
+      record_id_col = "FIPS", apply_imputation_fallback = fallback
+    )))
+  }
+  dropped <- run(FALSE)
+  expect_identical(dropped$retained, c(TRUE, FALSE, FALSE, TRUE))
+  expect_identical(dropped$valid_units, "A")
+  expect_true(all(is.na(dropped$draws[2, ])))
+  expect_identical(dim(dropped$draws), c(2L, 4L))
+  expect_true(all(run(TRUE)$retained))
+})
+
+test_that("default_mice_covs uses the variables of the analysis model", {
+  expect_identical(
+    geoExposeR:::default_mice_covs(
+      "~ as.factor(ExposureLevel) + MAGE_R + log(pm) + (1 | FIPS) + (age | st)",
+      c("BWT", "OEGEST"), "FIPS"
+    ),
+    c("BWT", "OEGEST", "ExposureLevel", "MAGE_R", "pm")
+  )
+  # A formula object, and an identifier entered as a fixed effect
+  expect_identical(
+    geoExposeR:::default_mice_covs(
+      BWT ~ as.factor(ExposureLevel) + FIPS, "BWT", "FIPS"
+    ),
+    c("BWT", "ExposureLevel")
+  )
+})
+
+test_that("covariates are imputed from the analysis variables by default", {
+  temp_dir <- tempfile(pattern = "test_imputation_default_covs_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+  files <- write_pipeline_inputs(temp_dir)
+  imputed <- run_pipeline_to_regression(
+    files, file.path(temp_dir, "out"), impute_vars = c("smoke", "MAGE_R")
+  )
+  expect_false(anyNA(imputed$smoke))
+  expect_false(anyNA(imputed$MAGE_R))
+  # The message names the predictors (suppressed in the helper above)
+  msgs <- character(0)
+  withCallingHandlers(
+    suppressWarnings(perform_sensitivity_analysis(
+      ndraws = 2, model_prob_csv = files$prob, conc_data_csv = files$conc,
+      birth_data_txt = files$births,
+      regression_formula = "~ as.factor(ExposureLevel) + smoke + MAGE_R",
+      output_dir = file.path(temp_dir, "out2"), model_type = "fixed",
+      targets = "BWT", impute_vars = c("smoke", "MAGE_R")
+    )),
+    message = function(m) {
+      msgs <<- c(msgs, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_true(any(grepl(paste0(
+    "Imputing smoke, MAGE_R with mice from the variables of the analysis ",
+    "model: BWT, ExposureLevel, smoke, MAGE_R"
+  ), msgs)))
+  # Each draw has its own covariate imputation
+  draws <- split(imputed$MAGE_R, imputed$.id)
+  expect_false(identical(draws[[1]], draws[[2]]))
+})
+
+test_that("each exposure draw has its own covariate imputation in the pipeline", {
+  temp_dir <- tempfile(pattern = "test_imputation_draw_seeds_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+  files <- write_pipeline_inputs(temp_dir)
+  # Predictors without the exposure: the data given to mice are the same in
+  # every draw, so only the per-draw seeds make the imputations differ
+  imputed <- run_pipeline_to_regression(
+    files, file.path(temp_dir, "out"), impute_vars = "MAGE_R",
+    mice_covs = c("pm", "BWT")
+  )
+  births <- read.delim(files$births, colClasses = c(FIPS = "character"))
+  missing <- is.na(births$MAGE_R)
+  draws <- split(imputed, imputed$.id)
+  expect_length(draws, 3)
+  for (j in seq_along(draws)) {
+    d <- draws[[j]]
+    expect_false(anyNA(d$MAGE_R))
+    # Draw j is the first completed dataset of a mice run seeded with
+    # draw_seed(seed, j)
+    direct <- mice::complete(mice::mice(
+      births[c("MAGE_R", "pm", "BWT")], m = 1, maxit = 5,
+      method = c(MAGE_R = "pmm", pm = "", BWT = ""),
+      seed = geoExposeR:::draw_seed(12345, j), printFlag = FALSE
+    ))$MAGE_R
+    expect_equal(d$MAGE_R, direct)
+  }
+  expect_false(identical(draws[[1]]$MAGE_R[missing], draws[[2]]$MAGE_R[missing]))
+})
+
+test_that("mice_method applies only to the variable being imputed", {
+  temp_dir <- tempfile(pattern = "test_imputation_method_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+  files <- write_pipeline_inputs(temp_dir)
+  # An incomplete outcome among the default predictors: "logreg", meant for
+  # the binary text covariate, must not be applied to it
+  births <- read.delim(files$births, colClasses = c(FIPS = "character"))
+  births$BWT[c(3, 50, 120)] <- NA
+  data.table::fwrite(births, files$births, sep = "\t", na = "NA")
+  out <- collect_warnings(run_pipeline_to_regression(
+    files, file.path(temp_dir, "out"), impute_vars = "smoke",
+    mice_method = "logreg"
+  ))
+  expect_false(any(grepl("MICE failed", out$warnings)))
+  expect_false(anyNA(out$value$smoke))
+  expect_setequal(unique(out$value$smoke), c("N", "Y"))
+  # The outcome is imputed for mice only: the analysis keeps it missing
+  expect_identical(sum(is.na(out$value$BWT)), 3L * 3L)
+})
+
+test_that("deterministic mice methods warn that they propagate no uncertainty", {
+  temp_dir <- tempfile(pattern = "test_imputation_deterministic_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+  files <- write_pipeline_inputs(temp_dir)
+  for (method in c("mean", "norm.predict")) {
+    expect_warning(
+      run_pipeline_to_regression(
+        files, file.path(temp_dir, method), impute_vars = "MAGE_R",
+        mice_method = method
+      ),
+      paste0("mice_method = \"", method, "\" is deterministic")
+    )
+  }
+})
+
+test_that("the pipeline stops on targets absent from the health data", {
+  temp_dir <- tempfile(pattern = "test_imputation_targets_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+  files <- write_pipeline_inputs(temp_dir)
+  for (family in list(NULL, "multinomial")) {
+    expect_error(
+      suppressMessages(perform_sensitivity_analysis(
+        ndraws = 2, model_prob_csv = files$prob, conc_data_csv = files$conc,
+        birth_data_txt = files$births,
+        regression_formula = "~ as.factor(ExposureLevel) + pm",
+        output_dir = file.path(temp_dir, "out"), model_type = "fixed",
+        model_family = family, targets = c("BWT", "BWTX")
+      )),
+      "Target variables not found in data: BWTX"
+    )
+  }
+})
+
+test_that("the fixed-effects warning counts only records with an exposure unit", {
+  temp_dir <- tempfile(pattern = "test_imputation_fixed_units_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+  files <- write_pipeline_inputs(temp_dir)
+  # One record per exposure unit, plus three records of a unit that the
+  # exposure files lack
+  births <- read.delim(files$births, colClasses = c(FIPS = "character"))
+  births <- births[!duplicated(births$FIPS), ]
+  births <- rbind(births, births[rep(1, 3), ])
+  births$FIPS[11:13] <- "99999"
+  data.table::fwrite(births, files$births, sep = "\t", na = "NA")
+  run <- function(fallback) {
+    collect_warnings(suppressMessages(perform_sensitivity_analysis(
+      ndraws = 2, model_prob_csv = files$prob, conc_data_csv = files$conc,
+      birth_data_txt = files$births,
+      regression_formula = "~ as.factor(ExposureLevel) + pm",
+      output_dir = file.path(temp_dir, "out"), model_type = "fixed",
+      targets = "BWT", apply_imputation_fallback = fallback
+    )))$warnings
+  }
+  for (fallback in c(FALSE, TRUE)) {
+    w <- run(fallback)
+    expect_true(any(grepl("3 of 13 health records", w)))
+    expect_false(any(grepl("^model_type = \"fixed\"", w)))
+  }
+})
+
+test_that("the pipeline stops on impute_vars absent from the health data", {
+  temp_dir <- tempfile(pattern = "test_imputation_absent_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+  files <- write_pipeline_inputs(temp_dir)
+  expect_error(
+    run_pipeline_to_regression(
+      files, file.path(temp_dir, "out"), impute_vars = "not_there"
+    ),
+    "Variables not found in birth data: not_there"
+  )
 })

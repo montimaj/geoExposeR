@@ -4,7 +4,13 @@
 \alias{validate_imputed_datasets}
 \title{Validate Imputed Datasets}
 \usage{
-validate_imputed_datasets(imputed_datasets, exposure_level_col, cat_label)
+validate_imputed_datasets(
+  imputed_datasets,
+  exposure_level_col,
+  cat_label,
+  draw_ids = seq_along(imputed_datasets),
+  quiet = FALSE
+)
 }
 \arguments{
 \item{imputed_datasets}{List of imputed datasets}
@@ -12,6 +18,11 @@ validate_imputed_datasets(imputed_datasets, exposure_level_col, cat_label)
 \item{exposure_level_col}{Column name for exposure level variable}
 
 \item{cat_label}{Character vector of valid exposure category labels}
+
+\item{draw_ids}{The draw numbers of \code{imputed_datasets}, used in messages.
+Defaults to \code{seq_along(imputed_datasets)}.}
+
+\item{quiet}{Logical; if \code{TRUE}, the success message is not printed.}
 }
 \description{
 Internal function to validate that exposure imputation was

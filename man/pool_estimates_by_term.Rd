@@ -7,10 +7,11 @@
 pool_estimates_by_term(
   combined_results,
   exposure_terms,
-  reference_model,
+  reference_model = NULL,
   model_type = "mixed",
   n_imputations = NULL,
-  target = NULL
+  target = NULL,
+  df = NULL
 )
 }
 \arguments{
@@ -18,7 +19,8 @@ pool_estimates_by_term(
 
 \item{exposure_terms}{Character vector of exposure terms to pool}
 
-\item{reference_model}{A fitted model to extract degrees of freedom}
+\item{reference_model}{A fitted model to extract degrees of freedom from,
+used when \code{df} is \code{NULL}.}
 
 \item{model_type}{One of \code{"fixed"}, \code{"random"}, or \code{"mixed"}. Used to select
 how residual degrees of freedom are extracted. Defaults to \code{"mixed"}.}
@@ -30,12 +32,22 @@ fewer datasets, because such terms are pooled over fewer imputations, or
 omitted when no dataset estimates them.}
 
 \item{target}{Optional name of the outcome, used in that warning.}
+
+\item{df}{Optional complete-data (residual) degrees of freedom. When \code{NULL}
+(the default), they are extracted from \code{reference_model}.}
 }
 \value{
 Data frame with pooled estimates and confidence intervals, or \code{NULL}
-when no exposure term is estimable in any dataset. When
-\code{combined_results} contains a \code{y.level} column (multinomial models),
-estimates are pooled per outcome level and the column is retained.
+when no exposure term is estimable in any dataset. Its columns are
+\code{term}, \code{q.mi} (pooled estimate), \code{se.mi} (pooled standard error),
+\code{statistic}, \code{conf.low}, \code{conf.high}, \code{p.value}, \code{df} (the degrees of
+freedom of the t reference distribution), \code{m} (the number of imputed
+datasets pooled for the term), \code{ubar} (within-imputation variance),
+\code{b} (between-imputation variance), \code{riv} (relative increase in variance
+due to the imputation) and \code{fmi} (fraction of missing information); see
+\code{\link[=pool_single_estimate]{pool_single_estimate()}}. When \code{combined_results} contains a \code{y.level}
+column (multinomial models), estimates are pooled per outcome level and
+the column is retained, first.
 }
 \description{
 Pool regression estimates using Rubin's Rules

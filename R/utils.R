@@ -1,6 +1,6 @@
 #' @importFrom data.table fread fwrite data.table as.data.table rbindlist
 #'   set setnames setDT copy `:=` .SD .N
-#' @importFrom dplyr `%>%` select mutate group_by do all_of
+#' @importFrom dplyr `%>%` select mutate all_of
 #' @importFrom rlang .data
 #' @importFrom stats as.formula na.omit plnorm pt qt update
 #' @importFrom stats lm glm df.residual coef
@@ -104,6 +104,8 @@ format_ids_func <- function(data_frame, id_col) {
 #' @param conc_sd_col Column name for concentration lognormal sdlog
 #' @param conc_raw_col Column name for raw concentration values
 #' @param default_sdlog Default lognormal sdlog
+#' @param min_concentration Floor of the lognormal median of a raw
+#'   concentration (`conc_raw_col`)
 #' @param seed Random seed for reproducibility
 #' @param cat_label Exposure category labels, one per column of `prob_cols`
 #' @param exposure_level_col Column name for exposure level
@@ -147,6 +149,7 @@ validate_all_inputs <- function(
   conc_sd_col = NULL,
   conc_raw_col = NULL,
   default_sdlog = 1.0,
+  min_concentration = 0.1,
   seed = NULL,
   cat_label = NULL,
   exposure_level_col = "ExposureLevel",
@@ -177,6 +180,9 @@ validate_all_inputs <- function(
 
   # Validate default_sdlog
   validate_default_sdlog(default_sdlog)
+
+  # Validate min_concentration
+  validate_min_concentration(min_concentration)
 
   # Validate character vectors
   validate_character_vectors(
@@ -1120,6 +1126,19 @@ validate_default_sdlog <- function(default_sdlog) {
   if (default_sdlog > 10) {
     warning("default_sdlog is very large (> 10). This may lead to ",
             "extreme probabilities in the lognormal distribution.")
+  }
+}
+
+#' Validate the Concentration Floor
+#'
+#' @param min_concentration Floor of the lognormal median of a raw
+#'   concentration: a single positive, finite number.
+#' @return NULL (throws error if validation fails)
+#' @keywords internal
+validate_min_concentration <- function(min_concentration) {
+  if (!is.numeric(min_concentration) || length(min_concentration) != 1 ||
+        !is.finite(min_concentration) || min_concentration <= 0) {
+    stop("min_concentration must be a single positive, finite number")
   }
 }
 

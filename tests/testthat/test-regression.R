@@ -354,3 +354,208 @@ test_that("random/mixed multinomial fits drop a category absent from a dataset",
   expect_equal(nrow(res$y), 4)
   expect_true(all(is.finite(res$y$se.mi) & res$y$se.mi > 0))
 })
+
+# ---------------------------------------------------------------------------
+# Per-dataset fitting, skipped datasets and the fixed-effects warning
+# ---------------------------------------------------------------------------
+
+test_that("fit_target_dataset skips datasets without a contrast with the reference", {
+  d <- reg_data(m = 1)
+  spec <- geoExposeR:::regression_spec(
+    "SBP", c("5-10", "10+"), "ExposureLevel", "~ as.factor(ExposureLevel)",
+    "fixed", NULL
+  )
+  f <- spec$formulas$SBP
+  fitted <- geoExposeR:::fit_target_dataset(d, "SBP", f, "<5", spec)
+  expect_identical(fitted$status, "fitted")
+  expect_identical(fitted$df, nrow(d) - 3L)
+  expect_setequal(fitted$coefs$term, spec$exposure_terms)
+  expect_null(geoExposeR:::fit_target_dataset(
+    d, "SBP", f, "<5", spec, need_df = FALSE
+  )$df)
+  one <- d
+  one$ExposureLevel[] <- "5-10"
+  expect_identical(
+    geoExposeR:::fit_target_dataset(one, "SBP", f, "<5", spec)$status,
+    "single"
+  )
+  no_ref <- d
+  no_ref$ExposureLevel[no_ref$ExposureLevel == "<5"] <- "10+"
+  expect_identical(
+    geoExposeR:::fit_target_dataset(no_ref, "SBP", f, "<5", spec)$status,
+    "no_reference"
+  )
+  # A model error names the target
+  bad <- d
+  bad$SBP <- NA_real_
+  bad$SBP[1:3] <- 1
+  bad$ExposureLevel[1:3] <- c("<5", "5-10", "10+")
+  spec_bad <- geoExposeR:::regression_spec(
+    "SBP", c("5-10", "10+"), "ExposureLevel", "~ as.factor(ExposureLevel) + g",
+    "fixed", NULL
+  )
+  expect_error(
+    geoExposeR:::fit_target_dataset(bad, "SBP", spec_bad$formulas$SBP, "<5",
+                                    spec_bad),
+    "Model fitting failed for SBP"
+  )
+})
+
+test_that("pool_target_fits explains when every dataset was skipped", {
+  spec <- geoExposeR:::regression_spec(
+    "SBP", c("5-10", "10+"), "ExposureLevel", "~ as.factor(ExposureLevel)",
+    "fixed", NULL
+  )
+  f <- spec$formulas$SBP
+  out <- tempfile("pool_skip_")
+  dir.create(out)
+  on.exit(unlink(out, recursive = TRUE), add = TRUE)
+  single <- list(status = "single")
+  no_ref <- list(status = "no_reference")
+  expect_error(
+    geoExposeR:::pool_target_fits(list(single, single), "SBP", f, "<5", spec,
+                                  out),
+    "fall in fewer than two exposure categories, so no exposure effect"
+  )
+  expect_error(
+    geoExposeR:::pool_target_fits(list(single, no_ref, no_ref), "SBP", f, "<5",
+                                  spec, out),
+    paste0("\\(1 datasets\\) or include none in the reference category ",
+           "'<5' \\(2 datasets\\)")
+  )
+})
+
+test_that("check_binomial_outcome counts the categories of every dataset", {
+  spec <- geoExposeR:::regression_spec(
+    "y", c("5-10", "10+"), "ExposureLevel", "~ as.factor(ExposureLevel)",
+    "fixed", "binomial"
+  )
+  d <- data.frame(
+    y = factor(c("a", "b", "a", "b"), levels = c("a", "b", "c")),
+    ExposureLevel = factor(c("<5", "5-10", "<5", "10+"))
+  )
+  seen <- geoExposeR:::check_binomial_outcome(d, "y", spec$formulas$y, spec)
+  expect_identical(seen, c("a", "b"))
+  # A third category in another dataset stops the analysis
+  d2 <- d
+  d2$y[1] <- "c"
+  expect_error(
+    geoExposeR:::check_binomial_outcome(d2, "y", spec$formulas$y, spec,
+                                        seen_levels = seen),
+    "3 outcome categories \\('a', 'b', 'c'\\)"
+  )
+  # Linear models are not checked
+  spec_lin <- geoExposeR:::regression_spec(
+    "y", c("5-10", "10+"), "ExposureLevel", "~ as.factor(ExposureLevel)",
+    "fixed", NULL
+  )
+  expect_identical(
+    geoExposeR:::check_binomial_outcome(d2, "y", spec_lin$formulas$y, spec_lin),
+    character(0)
+  )
+})
+
+test_that("warn_shared_exposure_units flags units with several records", {
+  expect_warning(
+    geoExposeR:::warn_shared_exposure_units(
+      data.frame(id = c("a", "a", "b", NA)), "id"
+    ),
+    paste0("model_type = \"fixed\": 1 of 2 exposure units have more than ",
+           "one health record \\(up to 2\\).*\\(1 \\| id\\)")
+  )
+  expect_silent(geoExposeR:::warn_shared_exposure_units(
+    data.frame(id = c("a", "b", "c")), "id"
+  ))
+})
+
+test_that("suggest_ndraws applies von Hippel's two-stage quadratic rule", {
+  results <- list(
+    y = data.frame(term = c("5-10", "10+"), fmi = c(0.5, 0.2), m = c(20L, 20L)),
+    z = NULL
+  )
+  upper <- stats::plogis(stats::qlogis(0.5) + stats::qnorm(0.975) * sqrt(2 / 20))
+  needed <- ceiling(1 + 0.5 * (upper / 0.05)^2)
+  expect_message(
+    out <- geoExposeR:::suggest_ndraws(results, ndraws = 20),
+    paste0("Run the analysis again with ndraws = ", needed, "\\.")
+  )
+  expect_identical(out, as.integer(needed))
+  expect_message(
+    geoExposeR:::suggest_ndraws(results, ndraws = 20),
+    paste0("calls for ", needed, " pooled datasets for target 'y', term ",
+           "'5-10' \\(fmi 0.5, F 0.65\\), which was pooled over 20 of the 20")
+  )
+  # The second stage, with every one of the suggested datasets pooled: the
+  # narrower confidence limit of fmi now needs fewer, so no message
+  rerun <- list(y = data.frame(term = c("5-10", "10+"), fmi = c(0.5, 0.2),
+                               m = rep(as.integer(needed), 2)))
+  upper2 <- stats::plogis(stats::qlogis(0.5) +
+                            stats::qnorm(0.975) * sqrt(2 / needed))
+  needed2 <- ceiling(1 + 0.5 * (upper2 / 0.05)^2)
+  expect_lte(needed2, needed)
+  expect_silent(out <- geoExposeR:::suggest_ndraws(rerun, ndraws = needed))
+  expect_identical(out, as.integer(needed2))
+  # A smaller target coefficient of variation needs more datasets
+  expect_gt(
+    suppressMessages(geoExposeR:::suggest_ndraws(results, 20, cv = 0.02)),
+    needed
+  )
+})
+
+test_that("suggest_ndraws allows for datasets that were not pooled", {
+  # 85 of 100 datasets pooled: the rule needs 91 pooled datasets, so 100
+  # imputed datasets are too few, and 91 * 100 / 85 are suggested
+  results <- list(y = data.frame(term = c("5-10", "10+"), fmi = c(0.6, 0.5),
+                                 m = c(85L, 85L)))
+  upper <- stats::plogis(stats::qlogis(0.6) + stats::qnorm(0.975) * sqrt(2 / 85))
+  needed <- ceiling(1 + 0.5 * (upper / 0.05)^2)
+  expect_identical(needed, 91)
+  expect_message(
+    out <- geoExposeR:::suggest_ndraws(results, ndraws = 100),
+    "pooled over 85 of the 100 imputed datasets. Run the analysis again with ndraws = 108, which allows"
+  )
+  expect_identical(out, 108L)
+  # The suggestion is the largest over the terms, each with its own m: a term
+  # with a smaller fmi but fewer pooled datasets can set it
+  results <- list(y = data.frame(term = c("5-10", "10+"), fmi = c(0.5, 0.45),
+                                 m = c(20L, 3L)))
+  f <- function(fmi, m) {
+    upper <- stats::plogis(stats::qlogis(fmi) + stats::qnorm(0.975) * sqrt(2 / m))
+    ceiling(ceiling(1 + 0.5 * (upper / 0.05)^2) * 20 / m)
+  }
+  expect_message(
+    out <- geoExposeR:::suggest_ndraws(results, ndraws = 20),
+    "term '10\\+' \\(fmi 0.45"
+  )
+  expect_identical(out, as.integer(max(f(0.5, 20), f(0.45, 3))))
+})
+
+test_that("suggest_ndraws labels multinomial terms and skips unpooled ones", {
+  results <- list(
+    y = data.frame(
+      y.level = c("b", "c"), term = c("10+", "10+"),
+      fmi = c(0.1, 0.6), m = c(10L, 10L)
+    )
+  )
+  expect_message(
+    geoExposeR:::suggest_ndraws(results, ndraws = 10),
+    "term 'c: 10\\+'"
+  )
+  # A single dataset, or an fmi that is not finite, gives no suggestion
+  single <- list(y = data.frame(term = "10+", fmi = NA_real_, m = 1L))
+  expect_silent(out <- geoExposeR:::suggest_ndraws(single, ndraws = 1))
+  expect_identical(out, NA_integer_)
+  expect_identical(
+    geoExposeR:::suggest_ndraws(list(y = NULL), ndraws = 5),
+    NA_integer_
+  )
+  expect_identical(
+    geoExposeR:::suggest_ndraws(
+      list(y = data.frame(term = "a", fmi = NaN, m = 4L)), ndraws = 4
+    ),
+    NA_integer_
+  )
+  # An fmi of 0 (no between-imputation variance and infinite df) needs 1
+  zero <- list(y = data.frame(term = "a", fmi = 0, m = 4L))
+  expect_identical(geoExposeR:::suggest_ndraws(zero, ndraws = 4), 1L)
+})

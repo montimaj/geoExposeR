@@ -4,7 +4,10 @@
 #' 
 #' This script demonstrates how to use the geoExposeR package to perform
 #' a sensitivity analysis for arsenic exposure effects on systolic blood
-#' pressure (SBP) using data from the examples/input_data/ folder.
+#' pressure (SBP) using data from the examples/input_data/ folder. The same
+#' three files are installed with the package, in
+#' system.file("extdata", package = "geoExposeR"), which this script uses when
+#' it is not run from the repository root.
 #' 
 #' The data files include:
 #'   - prob_dom.csv: Modeled probability data with multinomial probabilities of arsenic levels
@@ -44,17 +47,25 @@ if (file.exists("DESCRIPTION")) {
 # Step 2: Define File Paths
 # ==============================================================================
 
-# Get the package root directory (assumes running from geoExposeR folder)
-# If running from a different directory, update this path accordingly
+# Run from the repository root, the script reads examples/input_data/;
+# anywhere else, it reads the copies installed with the package (for example
+# after remotes::install_gitlab()) and writes its results to a temporary
+# directory.
 pkg_dir <- getwd()
+data_dir <- file.path(pkg_dir, "examples", "input_data")
+if (dir.exists(data_dir)) {
+  output_dir <- file.path(pkg_dir, "examples", "output_results")
+} else {
+  data_dir <- system.file("extdata", package = "geoExposeR")
+  output_dir <- file.path(tempdir(), "geoExposeR_output_results")
+}
 
-# Define paths to the data files in the examples/input_data/ folder
-prob_data_path <- file.path(pkg_dir, "examples", "input_data", "prob_dom.csv")
-conc_data_path <- file.path(pkg_dir, "examples", "input_data", "conc_dom.csv")
-demographics_data_path <- file.path(pkg_dir, "examples", "input_data", "Demographics_dom.txt")
+# Define paths to the data files
+prob_data_path <- file.path(data_dir, "prob_dom.csv")
+conc_data_path <- file.path(data_dir, "conc_dom.csv")
+demographics_data_path <- file.path(data_dir, "Demographics_dom.txt")
 
 # Create output directory for results
-output_dir <- file.path(pkg_dir, "examples", "output_results")
 if (!dir.exists(output_dir)) {
   dir.create(output_dir, recursive = TRUE)
 }
@@ -107,13 +118,15 @@ cat("Using 'weighted_as20062008' for automatic lognormal conversion.\n\n")
 # ==============================================================================
 
 # Number of imputed datasets to generate
-# Use a small number (5-10) for testing, larger (20-100) for publication.
-# These example data are sparse (most counties are almost certainly below
-# 5 ug/L), so with more draws some imputed datasets have no record in a
-# category, or every record in one category. The package then pools that
-# category's term over fewer datasets, or skips the dataset, with a warning
-# (with this seed and ndraws = 20, 1 of the 20 datasets is skipped).
-ndraws <- 5
+# This run is the pilot of the two-stage procedure (Section 3.1 of the
+# SoftwareX paper): run the analysis with ndraws = 20, and then run it again
+# with the number that the package's message suggests (142 for these data and
+# this seed). These example data are sparse (most counties are almost certainly
+# below 5 ug/L), so some imputed datasets have no record in a category, or
+# every record in one category. The package then pools that category's term
+# over fewer datasets, or skips the dataset, with a warning (with this seed,
+# 1 of the 20 datasets is skipped).
+ndraws <- 20
 
 # Target health outcome(s)
 # SBP = Systolic Blood Pressure
@@ -213,7 +226,7 @@ results <- tryCatch({
     mice_m = 1,
     mice_maxit = 5,
     mice_method = "pmm",
-    mice_covs = NULL,  # No additional covariates for MICE
+    mice_covs = NULL,  # Default: the variables of the analysis model
     impute_vars = NULL,  # No additional variables to impute
     apply_imputation_fallback = TRUE
   )
@@ -236,6 +249,11 @@ results <- tryCatch({
 #   conf.low  - Lower bound of 95% confidence interval
 #   conf.high - Upper bound of 95% confidence interval
 #   p.value   - Two-sided p-value for the test statistic
+#   df        - Degrees of freedom of the t reference distribution
+#   m         - Number of imputed datasets pooled for the term
+#   ubar, b   - Within- and between-imputation variances
+#   riv       - Relative increase in variance due to the imputation
+#   fmi       - Fraction of missing information
 # ==============================================================================
 
 if (!is.null(results)) {

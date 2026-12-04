@@ -3412,13 +3412,14 @@ test_that("regression_analysis checks the reference in the datasets and records 
   expect_false(any(grepl("reference exposure category", w)))
 
   # In dataset 2, '<5' occurs only in records with a missing outcome, so the
-  # model fitted there uses a different baseline
+  # model fitted there would use a different baseline: it is skipped
   d2 <- one_dataset(2, mixed())
   d2$SBP[d2$ExposureLevel == "<5"] <- NA
   w <- run(rbind(one_dataset(1, mixed()), d2, one_dataset(3, mixed())))
   expect_true(any(grepl(paste0(
-    "For target 'SBP', the reference exposure category '<5' was drawn for ",
-    "no record the model uses in 1 of 3"
+    "For target 'SBP', 1 of 3 imputed datasets were skipped because the ",
+    "reference exposure category '<5' was drawn for no record the model ",
+    "uses there"
   ), w)))
 })
 
@@ -3527,10 +3528,10 @@ test_that("regression_analysis names the reference of numeric exposure codes", {
     output_dir = tempdir(),
     model_type = "fixed"
   )))
-  expect_true(any(grepl(
-    "reference exposure category '5' was drawn for no record the model uses in 1 of 3",
-    w
-  )))
+  expect_true(any(grepl(paste0(
+    "1 of 3 imputed datasets were skipped because the reference exposure ",
+    "category '5' was drawn for no record the model uses there"
+  ), w)))
 })
 
 # ==============================================================================
@@ -7486,7 +7487,7 @@ test_that("pool_estimates_by_term names the outcome level in the warning", {
       model_type = "fixed",
       n_imputations = 2
     ),
-    "c: 5-10 \\(1 of 2\\)"
+    "c: 5-10 \\(1 of 2\\).*only one dataset has no between-imputation variance"
   )
 })
 
@@ -7538,6 +7539,19 @@ test_that("pool_single_estimate matches mice::pool.scalar (Rubin 1987)", {
   )
   # Rubin's df are finite, so the interval is wider than a normal one
   expect_gt(result$conf.high, ref$qbar + qnorm(0.975) * sqrt(ref$t))
+  # The variance components and the fraction of missing information
+  expect_equal(result$df, ref$df)
+  expect_identical(result$m, 5L)
+  expect_equal(result$ubar, ref$ubar)
+  expect_equal(result$b, ref$b)
+  expect_equal(result$riv, ref$r)
+  expect_equal(result$fmi, ref$fmi)
+  # A single estimate has no between-imputation variance
+  single <- geoExposeR:::pool_single_estimate(1, 0.5, df = 30)
+  expect_identical(single$m, 1L)
+  expect_equal(single$ubar, 0.25)
+  expect_true(is.na(single$b) && is.na(single$riv) && is.na(single$fmi))
+  expect_equal(single$df, 30)
 })
 
 test_that("pool_single_estimate caps Rubin's df at the complete-data df", {
@@ -7613,18 +7627,36 @@ test_that("regression_analysis warns when the reference category is absent", {
       model_type = "fixed"
     ))
   }
-  # Factor exposure: the reference is the first level
-  w <- run(make_births(c("<5", "5-10", "10+"), "<5"), c("5-10", "10+"))
-  expect_true(any(grepl(
-    "reference exposure category '<5' was drawn for no record the model uses in 1 of 3", w
-  )))
+  # Factor exposure: the reference is the first level. The dataset without
+  # it is skipped, so every pooled coefficient is a contrast with '<5'.
+  births_fct <- make_births(c("<5", "5-10", "10+"), "<5")
+  w <- run(births_fct, c("5-10", "10+"))
+  expect_true(any(grepl(paste0(
+    "1 of 3 imputed datasets were skipped because the reference exposure ",
+    "category '<5' was drawn for no record the model uses there"
+  ), w)))
+  pooled <- suppressWarnings(geoExposeR:::regression_analysis(
+    births = births_fct, targets = "y", cat_label = c("5-10", "10+"),
+    exposure_level_col = "ExposureLevel",
+    regression_formula = "~ as.factor(ExposureLevel)",
+    output_dir = temp_dir, model_type = "fixed"
+  ))$y
+  kept <- suppressWarnings(geoExposeR:::regression_analysis(
+    births = births_fct[births_fct$.id != 2, ], targets = "y",
+    cat_label = c("5-10", "10+"), exposure_level_col = "ExposureLevel",
+    regression_formula = "~ as.factor(ExposureLevel)",
+    output_dir = temp_dir, model_type = "fixed"
+  ))$y
+  expect_equal(pooled, kept)
+  expect_equal(pooled$m, c(2L, 2L))
   # Character exposure: the reference is the first value in sorted order
   births_chr <- make_births(c("a", "b", "c"), "a")
   births_chr$ExposureLevel <- as.character(births_chr$ExposureLevel)
   w <- run(births_chr, c("b", "c"))
-  expect_true(any(grepl(
-    "reference exposure category 'a' was drawn for no record the model uses in 1 of 3", w
-  )))
+  expect_true(any(grepl(paste0(
+    "1 of 3 imputed datasets were skipped because the reference exposure ",
+    "category 'a' was drawn for no record the model uses there"
+  ), w)))
   # No reference warning when every dataset contains the reference
   w <- run(make_births(c("a", "b", "c"), character(0)), c("b", "c"))
   expect_false(any(grepl("reference exposure category", w)))

@@ -589,3 +589,36 @@ test_that("generate_logarithmic_cutoffs keeps the cutoffs distinct for many cate
     round(exp(seq(log(0.5), log(50), length.out = 35)), 1)
   )
 })
+
+test_that("min_concentration floors the median of raw concentrations", {
+  conc <- data.table::data.table(id = 1:4, x = c(0, 0.3, 4, NA))
+  run <- function(...) {
+    geoExposeR:::calculate_conc_lognormal_params(
+      data.table::copy(conc), "conc_meanlog", "conc_sdlog", "x", 1, ...
+    )
+  }
+  # The default floor changes no value
+  expect_equal(suppressMessages(run())$conc_meanlog,
+               c(log(0.1), log(0.4), log(4.1), NA))
+  msgs <- character(0)
+  withCallingHandlers(run(), message = function(m) {
+    msgs <<- c(msgs, conditionMessage(m))
+    invokeRestart("muffleMessage")
+  })
+  expect_true(any(grepl("using: log(concentration + 0.1)", msgs, fixed = TRUE)))
+  expect_false(any(grepl("floored", msgs)))
+  # A floor of 0.5 (half a reporting limit of 1) raises the zero and 0.3
+  expect_message(
+    floored <- run(min_concentration = 0.5),
+    "median floored at min_concentration = 0.5 \\(2 value\\(s\\) raised"
+  )
+  expect_equal(floored$conc_meanlog, c(log(0.5), log(0.5), log(4.1), NA))
+})
+
+test_that("min_concentration must be a single positive number", {
+  msg <- "min_concentration must be a single positive, finite number"
+  for (bad in list(0, -1, NA_real_, Inf, c(0.1, 0.2), "0.5")) {
+    expect_error(geoExposeR:::validate_min_concentration(bad), msg)
+  }
+  expect_null(geoExposeR:::validate_min_concentration(0.5))
+})

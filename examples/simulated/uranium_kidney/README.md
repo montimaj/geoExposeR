@@ -446,13 +446,12 @@ Points to note:
 - **Covariate imputation:** `impute_vars = c("bmi", "smoking", "income_cat")`,
   `mice_covs = c("age", "female", "diabetes", "eGFR", "ExposureLevel")`,
   `mice_m = 1`, `mice_method = "pmm"`. The imputed covariates are numeric or
-  integer codes; text covariates have no missing values here. geoExposeR
-  passes the same `seed` to the mice() call of every exposure draw, so when
-  the data given to mice are identical in every draw, every draw gets the same
-  imputed values and the covariate-imputation uncertainty is lost. Listing
-  `ExposureLevel` (which differs between draws) and the outcome in
-  `mice_covs` avoids this. Only the first completed dataset of each mice()
-  call is used, so `mice_m = 1` is enough.
+  integer codes; text covariates have no missing values here. geoExposeR seeds
+  the mice() call of exposure draw j with `seed + j - 1`, so each draw gets
+  its own covariate imputations. `mice_covs` includes the outcome and
+  `ExposureLevel`, as does the default (`mice_covs = NULL`: the variables of
+  the analysis model). Only the first completed dataset of each mice() call is
+  used, so `mice_m = 1` is enough.
 - `output_dir`: the parent folder must exist, and `<target>_pooled_results.csv`
   is overwritten, so give every call its own folder.
 
